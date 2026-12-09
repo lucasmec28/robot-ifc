@@ -1,0 +1,960 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Robot IFC · Modelo 3D</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        font:
+          14px system-ui,
+          "Segoe UI",
+          sans-serif;
+        background: #edf2f4;
+        color: #192f37;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+      }
+      header {
+        flex: none;
+        background: #153740;
+        color: white;
+        padding: 12px 18px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 17px;
+        font-weight: 650;
+      }
+      h2 {
+        font-size: 19px;
+      }
+      h3,
+      summary {
+        font-size: 14px;
+        font-weight: 650;
+      }
+      header small {
+        color: #cadde0;
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 285px;
+        flex: 1;
+        min-height: 0;
+      }
+      #view {
+        position: relative;
+        min-height: 300px;
+        overflow: hidden;
+        background: linear-gradient(#f5f8f9, #dce7ea);
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      #gl {
+        touch-action: none;
+      }
+      #overlay {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      #tools {
+        position: absolute;
+        top: 12px;
+        left: 12px;
+        display: flex;
+        gap: 4px;
+        flex-wrap: wrap;
+      }
+      button,
+      select,
+      input {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select,
+      input[type="search"] {
+        border: 1px solid #b7c8cb;
+        border-radius: 6px;
+        padding: 6px 9px;
+        background: white;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:hover,
+      button:focus-visible {
+        background: #e7f3f1;
+        border-color: #39756e;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      #status {
+        position: absolute;
+        left: 12px;
+        bottom: 12px;
+        background: #153740ed;
+        color: white;
+        border-radius: 6px;
+        padding: 8px 11px;
+        max-width: calc(100% - 24px);
+        font-size: 12px;
+      }
+      aside {
+        background: white;
+        border-left: 1px solid #c5d2d6;
+        overflow: auto;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      aside > section,
+      details {
+        border-bottom: 1px solid #e1e8e9;
+        padding-bottom: 12px;
+      }
+      summary {
+        cursor: pointer;
+      }
+      label.field {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        margin: 8px 0;
+        font-size: 12px;
+        color: #455e65;
+      }
+      select,
+      input[type="search"] {
+        width: 100%;
+      }
+      label.check {
+        display: block;
+        margin: 7px 0;
+      }
+      input[type="checkbox"] {
+        accent-color: #1b7067;
+        vertical-align: middle;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible {
+        outline: 2px solid #14796c;
+        outline-offset: 2px;
+      }
+      .subtle {
+        font-size: 12px;
+        color: #546c72;
+        line-height: 1.45;
+      }
+      #measure-result {
+        font-size: 13px;
+        line-height: 1.5;
+        margin-top: 8px;
+      }
+      .measurement {
+        border-left: 3px solid #b55e0a;
+        padding: 5px 8px;
+        background: #fff7e9;
+        margin-top: 5px;
+        white-space: pre-line;
+      }
+      dl {
+        display: grid;
+        grid-template-columns: minmax(70px, 0.82fr) 1.2fr;
+        gap: 6px 8px;
+        margin: 10px 0 0;
+        font-size: 12px;
+      }
+      dt {
+        color: #5a7077;
+      }
+      dd {
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      #legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px 9px;
+        margin-top: 8px;
+      }
+      #legend span {
+        font-size: 11px;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      i {
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+      }
+      .buttons {
+        display: flex;
+        gap: 5px;
+      }
+      #help {
+        margin-top: 6px;
+      }
+      @media (max-width: 740px) {
+        main {
+          grid-template-columns: 1fr;
+          grid-template-rows: minmax(350px, 55vh) auto;
+          overflow: auto;
+        }
+        aside {
+          overflow: visible;
+          border-left: 0;
+        }
+        header {
+          padding: 9px 12px;
+        }
+        header small {
+          font-size: 10px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1 id="title"></h1>
+      <small id="stats"></small>
+    </header>
+    <main>
+      <div id="view">
+        <canvas id="gl" aria-label="Modelo tridimensional interativo"></canvas
+        ><canvas id="overlay"></canvas>
+        <div id="tools">
+          <button id="iso">Isométrica</button><button id="top">Planta</button
+          ><button id="front">Frente</button><button id="fit">Enquadrar</button>
+        </div>
+        <div id="status" role="status"></div>
+      </div>
+      <aside>
+        <section>
+          <h2>Inspeção</h2>
+          <label class="field"
+            >Localizar elemento<input
+              type="search"
+              id="search"
+              placeholder="Número, seção ou nome" /></label
+          ><select aria-label="Selecionar elemento" id="elements"></select>
+          <div id="inspect"></div>
+        </section>
+        <details open>
+          <summary>Exibição</summary>
+          <label class="check"
+            ><input id="color" type="checkbox" checked /> Cor por seção</label
+          >
+          <label class="check"
+            ><input id="sections" type="checkbox" /> Nomes das seções</label
+          >
+          <label class="check"
+            ><input id="bars" type="checkbox" /> Números das barras /
+            tags</label
+          >
+          <label class="check"
+            ><input id="nodes" type="checkbox" /> Números dos nós</label
+          >
+          <label class="check"
+            ><input id="supports" type="checkbox" /> Apoios nodais</label
+          >
+          <label class="check"
+            ><input id="releases" type="checkbox" /> Liberações nas
+            extremidades</label
+          >
+          <div id="legend"></div>
+        </details>
+        <section>
+          <h3>Medição</h3>
+          <label class="field"
+            >Ferramenta<select id="mode">
+              <option value="select">Selecionar elemento</option>
+              <option value="distance">Distância entre dois pontos</option>
+              <option value="angle">Ângulo entre três pontos</option>
+              <option value="toaxis">
+                Distância de ponto ao eixo de barra
+              </option>
+            </select></label
+          >
+          <label class="field"
+            >Encaixe do ponto<select id="snap">
+              <option value="node">Extremidade de eixo / nó</option>
+              <option value="vertex">Vértice da geometria</option>
+              <option value="mid">Ponto médio do eixo</option>
+              <option value="face">Ponto livre na face</option>
+            </select></label
+          >
+          <label class="field"
+            >Unidade<select id="unit">
+              <option value="m">Metros</option>
+              <option value="mm">Milímetros</option>
+            </select></label
+          >
+          <div class="buttons">
+            <button id="undo">Desfazer</button
+            ><button id="clear">Limpar</button>
+          </div>
+          <div id="measure-result" aria-live="polite"></div>
+        </section>
+        <p id="help" class="subtle">
+          Arraste para girar. Use a roda para ampliar e o botão direito para
+          deslocar. No toque, use dois dedos para ampliar ou deslocar. Esc
+          cancela os pontos da medição em andamento.
+        </p>
+      </aside>
+    </main>
+    <script>
+      /*THREE_ENGINE*/
+    </script>
+    <script>
+      /*ORBIT_CONTROLS*/
+    </script>
+    <script>
+      "use strict";
+      const model = "__SCENE_DATA__";
+      const by = (id) => document.getElementById(id),
+        V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+      const objects = model.members,
+        meshes = [],
+        nodeMap = new Map(),
+        sections = [
+          ...new Set(objects.map((m) => m.sec || "Sem seção")),
+        ].sort();
+      const palette = [
+        "#177c81",
+        "#b6602f",
+        "#4a76ab",
+        "#85579a",
+        "#799337",
+        "#c04f70",
+        "#977234",
+        "#487cbe",
+      ];
+      const sectionColor = (s) => {
+        const n = sections.indexOf(s || "Sem seção");
+        return n < palette.length
+          ? palette[n]
+          : "hsl(" + ((n * 137.508) % 360) + ",52%,42%)";
+      };
+      const format = (v, d = 3) =>
+        v.toLocaleString("pt-BR", {
+          minimumFractionDigits: d,
+          maximumFractionDigits: d,
+        });
+      const distFmt = (d) =>
+        by("unit").value === "mm"
+          ? format(d * 1000, 1) + " mm"
+          : format(d, 4) + " m";
+      by("title").textContent = model.title;
+      document.title = model.title + " · Robot IFC";
+      by("stats").textContent =
+        model.schema + "  /  " + objects.length + " elementos";
+      const bounds = new THREE.Box3();
+      for (const m of objects) {
+        for (let i = 0; i < m.verts.length; i += 3)
+          bounds.expandByPoint(V().fromArray(m.verts, i));
+      }
+      const center = bounds.getCenter(V()),
+        span = Math.max(bounds.getSize(V()).length(), 0.1);
+      const cam = new THREE.PerspectiveCamera(
+        42,
+        1,
+        span * 0.00005,
+        span * 100,
+      );
+      cam.up.set(0, 0, 1);
+      const world = new THREE.Scene(),
+        gl = by("gl"),
+        over = by("overlay"),
+        ctx = over.getContext("2d");
+      let render;
+      try {
+        render = new THREE.WebGLRenderer({
+          canvas: gl,
+          antialias: true,
+          alpha: true,
+        });
+      } catch (error) {
+        by("status").textContent =
+          "A renderização 3D requer WebGL. Ative a aceleração gráfica no navegador.";
+        throw error;
+      }
+      render.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      THREE.ColorManagement.legacyMode = false;
+      render.outputEncoding = THREE.sRGBEncoding;
+      world.add(new THREE.HemisphereLight(0xffffff, 0xb9c6ca, 1.2));
+      const sun = new THREE.DirectionalLight(0xffffff, 0.68);
+      sun.position.set(-3, -5, 7);
+      world.add(sun);
+      const ctrl = new OrbitControls(cam, gl);
+      ctrl.enableDamping = false;
+      ctrl.minDistance = span * 0.0008;
+      ctrl.maxDistance = span * 20;
+      const opt = (value, text) => new Option(text, value),
+        sel = by("elements");
+      let selected = null,
+        pending = [],
+        measures = [],
+        hover = null,
+        W = 0,
+        H = 0,
+        queued = false;
+      const ray = new THREE.Raycaster(),
+        mouse = new THREE.Vector2();
+      for (let i = 0; i < objects.length; i++) {
+        const m = objects[i],
+          shifted = new Float32Array(m.verts.length);
+        for (let k = 0; k < m.verts.length; k += 3) {
+          shifted[k] = m.verts[k] - center.x;
+          shifted[k + 1] = m.verts[k + 1] - center.y;
+          shifted[k + 2] = m.verts[k + 2] - center.z;
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(shifted, 3));
+        geo.setIndex(m.faces);
+        geo.computeVertexNormals();
+        geo.computeBoundingSphere();
+        const mesh = new THREE.Mesh(
+          geo,
+          new THREE.MeshStandardMaterial({
+            color: sectionColor(m.sec),
+            side: THREE.DoubleSide,
+            roughness: 0.84,
+            flatShading: true,
+          }),
+        );
+        mesh.userData.i = i;
+        world.add(mesh);
+        meshes.push(mesh);
+        m.axis = m.ends.map((p) => V(...p).sub(center));
+        m.mid = m.axis.length
+          ? m.axis[0].clone().lerp(m.axis[1], 0.5)
+          : geo.boundingSphere.center.clone();
+        m.axis.forEach((p, k) => {
+          const id = m.nodes[k];
+          const key = id != null ? "n" + id : "p" + m.ends[k].join(",");
+          if (!nodeMap.has(key)) nodeMap.set(key, { id, p, s: "" });
+          if (m.supp[k]) nodeMap.get(key).s = m.supp[k];
+        });
+      }
+      for (const sec of sections) {
+        const spanEl = document.createElement("span"),
+          dot = document.createElement("i");
+        dot.style.background = sectionColor(sec);
+        spanEl.append(dot, sec);
+        by("legend").append(spanEl);
+      }
+      const elLabel = (m) =>
+        m.id
+          ? (m.cls === "IfcMember" ||
+            m.cls === "IfcColumn" ||
+            m.cls === "IfcBeam"
+              ? "Barra "
+              : "Tag ") + m.id
+          : m.name || m.cls;
+      function populate() {
+        const term = by("search").value.toLocaleLowerCase().trim();
+        sel.replaceChildren(opt("", "Selecione no modelo ou na lista"));
+        const rows = objects
+          .map((m, i) => ({ m, i }))
+          .filter(({ m }) =>
+            [m.id, m.sec, m.name, m.guid]
+              .join(" ")
+              .toLocaleLowerCase()
+              .includes(term),
+          )
+          .sort((a, b) =>
+            a.m.id.localeCompare(b.m.id, "pt", { numeric: true }),
+          );
+        for (const { m, i } of rows)
+          sel.add(opt(i, elLabel(m) + (m.sec ? " · " + m.sec : "")));
+        if (selected !== null) sel.value = String(selected);
+      }
+      function inspect(i) {
+        selected = i;
+        const out = by("inspect");
+        out.replaceChildren();
+        selectColors();
+        if (i === null) {
+          const p = document.createElement("p");
+          p.className = "subtle";
+          p.textContent =
+            "Clique em um elemento para consultar suas propriedades.";
+          out.append(p);
+          invalidate();
+          return;
+        }
+        const m = objects[i];
+        if (![...sel.options].some((o) => o.value === String(i))) {
+          by("search").value = "";
+          populate();
+        }
+        sel.value = String(i);
+        const dl = document.createElement("dl");
+        function row(k, v) {
+          if (v === null || v === undefined || v === "") return;
+          const dt = document.createElement("dt"),
+            dd = document.createElement("dd");
+          dt.textContent = k;
+          dd.textContent = v;
+          dl.append(dt, dd);
+        }
+        row("Elemento", elLabel(m));
+        row("Nome", m.name);
+        row("Classe IFC", m.cls);
+        row("Seção", m.sec);
+        row("Material", m.mat);
+        if (m.axis.length)
+          row("Comprimento", distFmt(m.axis[0].distanceTo(m.axis[1])));
+        row("Gama", m.gamma == null ? null : format(m.gamma, 2) + "°");
+        m.nodes.forEach((n, k) => {
+          const end = k ? "final" : "inicial";
+          row("Nó " + end, n);
+          if (m.ends[k])
+            row("XYZ " + end, m.ends[k].map((v) => distFmt(v)).join(" / "));
+          row("Apoio " + end, m.supp[k]);
+        });
+        row("Liberação", m.release);
+        row("GL iniciais", m.free[0]);
+        row("GL finais", m.free[1]);
+        row("GlobalId", m.guid);
+        for (const [k, v] of Object.entries(m.props)) row(k, v);
+        out.append(dl);
+        invalidate();
+      }
+      function selectColors() {
+        meshes.forEach((mesh, i) => {
+          mesh.material.color.set(
+            i === selected
+              ? "#f4a724"
+              : by("color").checked
+                ? sectionColor(objects[i].sec)
+                : "#3a7184",
+          );
+        });
+        by("legend").hidden = !by("color").checked;
+        by("legend").style.display = by("color").checked ? "flex" : "none";
+      }
+      function fit(dir) {
+        let axis = dir || cam.position.clone().sub(ctrl.target);
+        if (axis.lengthSq() < 0.001) axis = V(1, -1, 0.8);
+        axis.normalize();
+        ctrl.target.set(0, 0, 0);
+        const right = cam.up.clone().cross(axis).normalize();
+        const up = axis.clone().cross(right);
+        const tangent = Math.tan((cam.fov * Math.PI) / 360);
+        let distance = span * 0.1;
+        const vertex = V();
+        for (const mesh of meshes) {
+          const xyz = mesh.geometry.attributes.position;
+          for (let i = 0; i < xyz.count; i++) {
+            vertex.fromBufferAttribute(xyz, i);
+            const half = Math.max(
+              Math.abs(vertex.dot(right)) / cam.aspect,
+              Math.abs(vertex.dot(up)),
+            );
+            distance = Math.max(
+              distance,
+              vertex.dot(axis) + (half * 1.18) / tangent,
+            );
+          }
+        }
+        cam.position.copy(axis.multiplyScalar(distance));
+        cam.updateProjectionMatrix();
+        ctrl.update();
+        invalidate();
+      }
+      function project(p) {
+        const s = p.clone().project(cam);
+        return { x: ((s.x + 1) * W) / 2, y: ((1 - s.y) * H) / 2, z: s.z };
+      }
+      const visible = (q) =>
+        q.z < 1 && q.z > -1 && q.x >= 0 && q.x <= W && q.y >= 0 && q.y <= H;
+      function tag(p, t, clr = "#234751", dy = 0) {
+        const q = project(p);
+        if (!visible(q)) return;
+        ctx.font = "600 11px system-ui";
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#fffffff2";
+        ctx.strokeText(t, q.x + 5, q.y + dy);
+        ctx.fillStyle = clr;
+        ctx.fillText(t, q.x + 5, q.y + dy);
+      }
+      function mark(p, color, kind) {
+        const q = project(p);
+        if (!visible(q)) return;
+        ctx.beginPath();
+        if (kind === "support") {
+          ctx.moveTo(q.x, q.y);
+          ctx.lineTo(q.x - 6, q.y + 10);
+          ctx.lineTo(q.x + 6, q.y + 10);
+          ctx.closePath();
+        } else {
+          ctx.arc(q.x, q.y, kind === "hover" ? 7 : 4, 0, Math.PI * 2);
+        }
+        ctx.fillStyle = color;
+        ctx.strokeStyle = kind === "hover" ? "#166dff" : "#fff";
+        ctx.lineWidth = 1.5;
+        ctx.fill();
+        ctx.stroke();
+      }
+      function measureDrawing(pts, label) {
+        if (!pts.length) return;
+        const qs = pts.map(project);
+        ctx.strokeStyle = "#ad4c00";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([7, 4]);
+        ctx.beginPath();
+        qs.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.stroke();
+        ctx.setLineDash([]);
+        pts.forEach((p) => mark(p, "#cf6100", "point"));
+        if (label)
+          tag(
+            pts.length === 2 ? pts[0].clone().lerp(pts[1], 0.5) : pts[1],
+            label,
+            "#923800",
+            -7,
+          );
+      }
+      function draw() {
+        queued = false;
+        render.render(world, cam);
+        ctx.clearRect(0, 0, W, H);
+        if (by("sections").checked || by("bars").checked)
+          for (const m of objects) {
+            const txt = [
+              by("bars").checked ? m.id : "",
+              by("sections").checked ? m.sec : "",
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            if (txt) tag(m.mid, txt);
+          }
+        if (by("nodes").checked || by("supports").checked)
+          for (const n of nodeMap.values()) {
+            if (by("nodes").checked && n.id != null)
+              tag(n.p, String(n.id), "#11538a", -3);
+            if (by("supports").checked && n.s) {
+              mark(n.p, "#176c97", "support");
+              tag(n.p, n.s, "#125a80", 14);
+            }
+          }
+        if (by("releases").checked)
+          for (const m of objects) {
+            if (!m.release || m.axis.length !== 2) continue;
+            for (let k = 0; k < 2; k++)
+              if (m.free[k]) {
+                const p = m.axis[k].clone().lerp(m.axis[1 - k], 0.065);
+                mark(p, "#a83b78", "release");
+              }
+          }
+        measures.forEach((m, i) =>
+          measureDrawing(m.pts, i + 1 + ". " + shortValue(m)),
+        );
+        measureDrawing(pending, "");
+        if (hover) mark(hover, "#007aff44", "hover");
+      }
+      function invalidate() {
+        if (!queued) {
+          queued = true;
+          requestAnimationFrame(draw);
+        }
+      }
+      function size() {
+        const r = by("view").getBoundingClientRect();
+        W = r.width;
+        H = r.height;
+        if (!W || !H) return;
+        render.setSize(W, H, false);
+        const d = Math.min(window.devicePixelRatio || 1, 2);
+        over.width = W * d;
+        over.height = H * d;
+        ctx.setTransform(d, 0, 0, d, 0, 0);
+        cam.aspect = W / H;
+        cam.updateProjectionMatrix();
+        invalidate();
+      }
+      function getHit(x, y) {
+        mouse.set((x / W) * 2 - 1, 1 - (y / H) * 2);
+        ray.setFromCamera(mouse, cam);
+        return ray.intersectObjects(meshes, false)[0];
+      }
+      function snap(x, y) {
+        const mode = by("snap").value;
+        const hit = getHit(x, y);
+        if (mode === "face") return hit?.point;
+        let candidates = [];
+        if (mode === "vertex") {
+          if (!hit) return;
+          const mesh = hit.object,
+            g = mesh.geometry.getAttribute("position");
+          for (let i = 0; i < g.count; i++)
+            candidates.push(V().fromBufferAttribute(g, i));
+        }
+        if (mode === "node") candidates = [...nodeMap.values()].map((n) => n.p);
+        if (mode === "mid")
+          candidates = objects.filter((m) => m.axis.length).map((m) => m.mid);
+        let best = null,
+          px = 18,
+          bz = Infinity;
+        for (const p of candidates) {
+          const q = project(p);
+          if (!visible(q)) continue;
+          const d = Math.hypot(q.x - x, q.y - y);
+          if (d < px - 0.05 || (Math.abs(d - px) < 0.05 && q.z < bz)) {
+            best = p;
+            px = d;
+            bz = q.z;
+          }
+        }
+        return best;
+      }
+      function shortValue(m) {
+        if (m.kind === "angle") {
+          const [a, b, c] = m.pts;
+          return (
+            format(
+              (a.clone().sub(b).angleTo(c.clone().sub(b)) * 180) / Math.PI,
+              2,
+            ) + "°"
+          );
+        }
+        return distFmt(m.pts[0].distanceTo(m.pts[1]));
+      }
+      function outputs() {
+        const dest = by("measure-result");
+        dest.replaceChildren();
+        measures.forEach((m, i) => {
+          const div = document.createElement("div");
+          div.className = "measurement";
+          let txt =
+            i +
+            1 +
+            ". " +
+            { angle: "Ângulo", distance: "Distância", toaxis: "Ponto ao eixo" }[
+              m.kind
+            ] +
+            "  " +
+            shortValue(m);
+          if (m.pts.length === 2) {
+            const d = m.pts[1].clone().sub(m.pts[0]);
+            txt +=
+              "\nΔX " +
+              distFmt(d.x) +
+              " · ΔY " +
+              distFmt(d.y) +
+              " · ΔZ " +
+              distFmt(d.z);
+          }
+          div.textContent = txt;
+          dest.append(div);
+        });
+        by("undo").disabled = !(pending.length || measures.length);
+        by("clear").disabled = by("undo").disabled;
+      }
+      function hint(text) {
+        const mode = by("mode").value,
+          n = pending.length;
+        by("status").textContent =
+          text ||
+          {
+            select: "Clique para inspecionar · Arraste para girar",
+            distance: n
+              ? "Escolha o segundo ponto."
+              : "Escolha o primeiro ponto.",
+            angle: [
+              "Escolha o primeiro ponto.",
+              "Escolha o vértice do ângulo.",
+              "Escolha o terceiro ponto.",
+            ][n],
+            toaxis: n
+              ? "Clique na barra de destino."
+              : "Escolha o ponto de origem.",
+          }[mode];
+      }
+      function handle(x, y) {
+        const mode = by("mode").value;
+        if (mode === "select") {
+          const h = getHit(x, y);
+          inspect(h ? h.object.userData.i : null);
+          return;
+        }
+        if (mode === "toaxis" && pending.length === 1) {
+          const h = getHit(x, y),
+            line = h && objects[h.object.userData.i].axis;
+          if (!line || line.length !== 2) {
+            hint("Selecione uma barra com eixo reto identificado.");
+            return;
+          }
+          const p = new THREE.Line3(...line).closestPointToPoint(
+            pending[0],
+            true,
+            V(),
+          );
+          measures.push({ kind: mode, pts: [pending[0], p] });
+          pending = [];
+        } else {
+          const p = snap(x, y);
+          if (!p) {
+            hint(
+              "Nenhum ponto encontrado. Aproxime a vista ou mude o encaixe.",
+            );
+            return;
+          }
+          if (
+            pending.length &&
+            p.distanceTo(pending[pending.length - 1]) < 1e-10
+          ) {
+            hint("Escolha um ponto diferente do anterior.");
+            return;
+          }
+          pending.push(p.clone());
+          if (
+            (mode === "distance" && pending.length === 2) ||
+            (mode === "angle" && pending.length === 3)
+          ) {
+            measures.push({ kind: mode, pts: pending });
+            pending = [];
+          }
+        }
+        hover = null;
+        outputs();
+        hint();
+        invalidate();
+      }
+      let down = null;
+      gl.addEventListener("pointerdown", (e) => {
+        if (e.button === 0) down = [e.clientX, e.clientY];
+      });
+      gl.addEventListener("pointerup", (e) => {
+        if (e.button !== 0 || !down) return;
+        const drag = Math.hypot(e.clientX - down[0], e.clientY - down[1]);
+        down = null;
+        if (drag < 5) {
+          const r = gl.getBoundingClientRect();
+          handle(e.clientX - r.left, e.clientY - r.top);
+        }
+      });
+      gl.addEventListener("pointercancel", () => {
+        down = null;
+      });
+      gl.addEventListener("pointermove", (e) => {
+        if (down || by("mode").value === "select") return;
+        const r = gl.getBoundingClientRect();
+        hover =
+          by("mode").value === "toaxis" && pending.length
+            ? null
+            : snap(e.clientX - r.left, e.clientY - r.top);
+        invalidate();
+      });
+      gl.addEventListener("pointerleave", () => {
+        hover = null;
+        invalidate();
+      });
+      by("search").oninput = populate;
+      sel.onchange = () => inspect(sel.value === "" ? null : Number(sel.value));
+      by("mode").onchange = () => {
+        pending = [];
+        hover = null;
+        gl.style.cursor =
+          by("mode").value === "select" ? "default" : "crosshair";
+        hint();
+        outputs();
+        invalidate();
+      };
+      by("snap").onchange = () => {
+        hover = null;
+        hint();
+        invalidate();
+      };
+      by("unit").onchange = () => {
+        outputs();
+        inspect(selected);
+        invalidate();
+      };
+      by("undo").onclick = () => {
+        if (pending.length) pending.pop();
+        else measures.pop();
+        hint();
+        outputs();
+        invalidate();
+      };
+      by("clear").onclick = () => {
+        pending = [];
+        measures = [];
+        hint();
+        outputs();
+        invalidate();
+      };
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          pending = [];
+          hover = null;
+          hint();
+          outputs();
+          invalidate();
+        }
+      });
+      ["color", "sections", "bars", "nodes", "supports", "releases"].forEach(
+        (id) =>
+          (by(id).onchange = () => {
+            selectColors();
+            invalidate();
+          }),
+      );
+      for (const [key, on] of [
+        ["nodes", objects.some((m) => m.nodes.some((n) => n != null))],
+        ["supports", objects.some((m) => m.supp.some(Boolean))],
+        ["releases", objects.some((m) => m.free.some(Boolean))],
+        ["sections", objects.some((m) => m.sec)],
+        ["bars", objects.some((m) => m.id)],
+      ]) {
+        if (!on) {
+          by(key).disabled = true;
+          by(key).parentElement.title = "Informação indisponível no IFC";
+        }
+      }
+      by("fit").onclick = () => fit();
+      by("iso").onclick = () => fit(V(1, -1, 0.78));
+      by("top").onclick = () => fit(V(0, -0.00001, 1));
+      by("front").onclick = () => fit(V(0, -1, 0));
+      ctrl.addEventListener("change", invalidate);
+      new ResizeObserver(size).observe(by("view"));
+      populate();
+      inspect(null);
+      outputs();
+      hint();
+      size();
+      fit(V(1, -1, 0.78));
+    </script>
+  </body>
+</html>

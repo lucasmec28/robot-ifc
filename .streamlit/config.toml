@@ -1,0 +1,5 @@
+[server]
+maxUploadSize = 80
+[theme]
+primaryColor = "#177568"
+font = "sans serif"

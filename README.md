@@ -1,1 +1,48 @@
-# robot-ifc
+# Robot IFC
+
+Aplicativo Streamlit para converter barras do Autodesk Robot em IFC4 e inspecionar modelos IFC em 3D. A página inicial traz um pórtico de exemplo com dez barras. O modelo de demonstração é gerado pelo aplicativo.
+
+## Publicar no Streamlit Community Cloud
+
+| Campo | Valor |
+| --- | --- |
+| Repository | `lucasmec28/robot-ifc` |
+| Branch | `main` |
+| Main file path | `app.py` |
+| Python version (Advanced settings) | **3.12** |
+
+Para executar localmente com Python 3.12, use um ambiente virtual e execute os comandos abaixo.
+
+```bash
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
+```
+
+## Abrir, inspecionar e medir
+
+- Carregue um arquivo `.rtd` ou `.ifc` de até 80 MB. Com um RTD compatível, use **Baixar IFC4** para obter o modelo convertido. **Baixar visualizador offline** gera um HTML com a geometria e propriedades do arquivo aberto. Abra esse HTML em um navegador com WebGL.
+- Clique em uma peça ou pesquise por número, seção ou nome. O painel mostra os dados disponíveis, incluindo material, nós, comprimento do eixo, ângulo gama e identificador IFC.
+- Em **Exibição**, ligue os números das barras, nomes das seções, números dos nós, apoios, liberações e cores por seção. O triângulo azul indica apoio nodal. O círculo magenta identifica uma extremidade com grau de liberdade liberado. O painel mostra os graus de liberdade nos eixos locais da barra.
+- Em **Medição**, escolha uma ferramenta e clique nos pontos do modelo. Use a roda para ampliar e confira o realce do encaixe. Os resultados ficam no painel e na vista até desfazer ou limpar. A unidade pode ser alterada entre metros e milímetros.
+
+| Ferramenta | Seleção | Resultado |
+| --- | --- | --- |
+| Distância | Dois pontos | Distância espacial e componentes globais assinadas ΔX, ΔY e ΔZ, do primeiro ao segundo ponto |
+| Ângulo | Três pontos | Ângulo entre os segmentos, com vértice no segundo ponto |
+| Ponto ao eixo | Um ponto e uma barra de destino | Menor distância até o segmento do eixo. Se a projeção cair fora da barra, é usada a extremidade mais próxima |
+
+Os encaixes disponíveis são extremidades de eixos, pontos médios, vértices da malha e pontos livres em faces. Para medidas entre eixos de barras, prefira os nós. Para folgas físicas entre perfis, use vértices ou faces. Em faces curvas, a medição segue a malha exibida. O deslocamento e as medidas usam os eixos globais do modelo.
+
+## Escopo dos formatos
+
+A leitura direta de RTD é experimental. A versão inicial foi conferida em um modelo RV6 de 279 barras retas prismáticas com seções W, L e C. O exportador utiliza os contornos registrados no arquivo, incluindo os raios reconhecidos, a orientação local, o ângulo gama e os números originais de nós e barras. Gera um IfcMember por barra e grava identificadores, rótulos de apoios e liberações no conjunto de propriedades Robot Structural Analysis. Outros objetos RTD recebem contagem de omissão. Geometrias, perfis e organizações internas incompatíveis podem impedir a conversão.
+
+O IFC de saída é um modelo geométrico de coordenação, em metros. O escopo do exportador cobre eixos retos, seções constantes e posicionamento pelos eixos nodais. Excentricidades, painéis, ligações detalhadas, cargas, combinações e resultados de análise ficam fora desse escopo. Confira o posicionamento quando o modelo usar offsets ou pontos de inserção especiais.
+
+A leitura de IFC usa IfcOpenShell para gerar as malhas dos elementos físicos. Os dados disponíveis dependem do autor do arquivo. Eixos retos explícitos habilitam os encaixes por extremidade e ponto médio. Identificadores de nós e símbolos de apoio e liberação são lidos das propriedades Robot gravadas por este conversor. Elementos com representação que não possam ser tessalados são informados na interface.
+
+Os arquivos carregados são processados no servidor da sessão. O aplicativo não os publica no GitHub. O HTML baixado contém as propriedades e a geometria do modelo, já incorporadas.
+
+## Visualizador
+
+Three.js e OrbitControls r150 são distribuídos em `vendor/`, sob licença MIT. A cópia de OrbitControls usa a distribuição de navegador do Three.js. A renderização do HTML offline funciona sem CDN.

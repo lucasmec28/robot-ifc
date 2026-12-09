@@ -1,0 +1,237 @@
+"""Read straight Robot RV6 members and their section and restraint labels."""
+
+import io
+import math
+import re
+import struct
+from collections import Counter
+from dataclasses import dataclass
+
+import numpy as np
+import olefile
+
+
+@dataclass
+class Member:
+    number: int
+    nodes: tuple
+    ends: tuple
+    section: str
+    material: str
+    outline: str
+    gamma: float = 0.0
+    supports: tuple = ("", "")
+    release: str = ""
+    freedoms: tuple = ("", "")
+
+
+def at(seq, index):
+    if not 1 <= index <= len(seq):
+        raise ValueError("O RTD contém uma referência fora dos registros disponíveis.")
+    return seq[index - 1]
+
+
+class Records:
+    def __init__(self, document, prefix):
+        self.doc = document
+        self.prefix = prefix
+
+    def block(self, name):
+        path = self.prefix + "/" + name
+        if not self.doc.exists(path):
+            raise ValueError("Registro ausente nesta versão do RTD: " + name)
+        data = self.doc.openstream(path).read()
+        if len(data) < 12:
+            raise ValueError("Cabeçalho de registro incompleto: " + name)
+        _, width, start, count = struct.unpack_from("<HHII", data)
+        if (count and not width) or start + count * width > len(data):
+            raise ValueError("Registro RTD inválido: " + name)
+        return memoryview(data)[start : start + count * width], width, count
+
+    def values(self, name, fmt):
+        data, width, count = self.block(name)
+        row = struct.Struct("<" + fmt)
+        if count and width < row.size:
+            raise ValueError("Formato de registro incompatível: " + name)
+        return [row.unpack_from(data, i * width) for i in range(count)]
+
+    def ids(self, name, fmt="i"):
+        return [r[0] for r in self.values(name, fmt)]
+
+    def texts(self, name):
+        raw, _, _ = self.block(name + "NAM")
+        result = []
+        for _, start, size, _ in self.values(name + "ATR", "4i"):
+            if size and (start < 1 or start - 1 + size > len(raw)):
+                raise ValueError("Índice textual RTD inválido.")
+            result.append(
+                bytes(raw[start - 1 : start - 1 + size])
+                .decode("utf-16le")
+                .rstrip("\x00")
+            )
+        return result
+
+
+def outline_parts(code):
+    if code.count("(S(") != 1:
+        raise ValueError("Perfil composto, vazado ou sem contorno simples reconhecido.")
+    match = re.search(r"\(S\(((?:\([LA] [^()]*\))+)\)", code)
+    if not match:
+        raise ValueError("Contorno de perfil não reconhecido.")
+    parts = []
+    for op, raw in re.findall(r"\(([LA]) ([^()]*)\)", match[1]):
+        numbers = tuple(map(float, raw.split()))
+        if len(numbers) != (2 if op == "L" else 5) or not all(
+            map(math.isfinite, numbers)
+        ):
+            raise ValueError("Parâmetros de perfil inválidos.")
+        parts.append((op, numbers))
+    if len(parts) < 3:
+        raise ValueError("Perfil sem contorno fechado reconhecido.")
+    return parts
+
+
+def parse_rtd(data):
+    with olefile.OleFileIO(io.BytesIO(data)) as doc:
+        r, lib = Records(doc, "RV6STR"), Records(doc, "RV6STR.003")
+        labels, links = lib.texts("Lnm"), lib.ids("LBREC")
+        sec_names, mat_names = r.ids("SBREC.LBL"), r.ids("MAREC.LBL")
+        sec_info, lib_sections = r.values("SBREC", "4i"), lib.values("SBREC", "4i")
+        contours = lib.texts("SO")
+        node_nums, coords = r.ids("NDNUM"), r.values("NDCOR", "3d")
+        ends, sections, gammas = (
+            r.values("ELDAT", "2i"),
+            r.ids("ELA01"),
+            r.ids("ELANG", "d"),
+        )
+
+        def assignments(record):
+            if not doc.exists("RV6STR/" + record):
+                return {}
+            result = {}
+            for row, active, label in zip(
+                r.values(record, "2i"),
+                r.ids(record + ".RUI"),
+                r.ids(record + ".LBL"),
+                strict=True,
+            ):
+                if row[0] > 0 and active and label > 0:
+                    result[row[0]] = label
+            return result
+
+        supports, releases = assignments("SUREC"), assignments("RLREC")
+        definitions = lib.values("RLREC", "2i") if releases else []
+        masks = lib.ids("RLFLG", "H") if releases else []
+        bins, masks_by_bin = r.ids("OFDAT/OETYP"), r.ids("OFDAT/OEDAT")
+        selections = r.values("OFDAT/OEATR", "4i")
+        members, omitted = [], Counter()
+        found = set()
+        objects = zip(
+            r.ids("OFDAT/OBNUM"),
+            r.ids("OFDAT/OBNUM.RUI"),
+            r.ids("OFDAT/OBTYP", "h"),
+            r.ids("OFDAT/OBA06"),
+            strict=True,
+        )
+        for (num, active, kind, idx), selection in zip(
+            objects, selections, strict=True
+        ):
+            if not num or not active:
+                continue
+            if kind != 7:
+                omitted[kind] += 1
+                continue
+            if num in found:
+                raise ValueError(f"Numeração de barra repetida: {num}")
+            found.add(num)
+            ni = at(ends, idx)
+            pts = tuple(at(coords, n) for n in ni)
+            ids = tuple(at(node_nums, n) for n in ni)
+            gamma = at(gammas, idx)
+            if (
+                not all(math.isfinite(t) for p in pts for t in p)
+                or not math.isfinite(gamma)
+                or math.dist(*pts) < 1e-8
+            ):
+                raise ValueError(f"Geometria inválida na barra {num}.")
+            si = at(sections, idx)
+            # The parent member may include intermediate analytical subdivisions.
+            # A curved or multi-section axis cannot be represented by one prism.
+            _, start, count, _ = selection
+            if (
+                start < 1
+                or count < 1
+                or start + count - 1 > min(len(bins), len(masks_by_bin))
+            ):
+                raise ValueError(f"Lista de elementos inválida na barra {num}.")
+            a, b = np.array(pts)
+            vec = b - a
+            valid_parent = False
+            for group, mask in zip(
+                bins[start - 1 : start - 1 + count],
+                masks_by_bin[start - 1 : start - 1 + count],
+            ):
+                for bit in range(32):
+                    if mask & (1 << bit):
+                        continue
+                    fe = 32 * (group - 1) + bit + 1
+                    valid_parent |= fe == idx
+                    if at(sections, fe) != si:
+                        raise ValueError(
+                            f"Seção variável na barra {num}. Exporte esta estrutura em IFC na origem."
+                        )
+                    for ni_fe in at(ends, fe):
+                        delta = np.asarray(at(coords, ni_fe)) - a
+                        distance = np.linalg.norm(
+                            delta - np.clip(delta @ vec / (vec @ vec), 0, 1) * vec
+                        )
+                        if distance > 1e-5:
+                            raise ValueError(f"Eixo curvo ou poligonal na barra {num}.")
+            if not valid_parent:
+                raise ValueError(f"Elemento principal não confirmado na barra {num}.")
+            label = at(sec_names, si)
+            shape = at(contours, at(lib_sections, at(links, label))[0])
+            mat = at(sec_info, si)[3]
+            material = at(labels, at(mat_names, mat)) if mat > 0 else ""
+            support = tuple(
+                at(labels, supports[n]) if n in supports else "" for n in ni
+            )
+            release, freedoms = "", ("", "")
+            if idx in releases:
+                key = releases[idx]
+                release = at(labels, key)
+                mi = at(definitions, at(links, key))[1]
+                if mi > 0:
+                    mask = at(masks, mi)
+                    freedoms = tuple(
+                        ", ".join(
+                            name
+                            for bit, name in enumerate(
+                                ("UX", "UY", "UZ", "RX", "RY", "RZ")
+                            )
+                            if mask & (1 << (end * 6 + bit))
+                        )
+                        for end in (0, 1)
+                    )
+            members.append(
+                Member(
+                    num,
+                    ids,
+                    pts,
+                    at(labels, label),
+                    material,
+                    shape,
+                    gamma,
+                    support,
+                    release,
+                    freedoms,
+                )
+            )
+        if not members:
+            raise ValueError("O RTD não contém barras RV6 compatíveis.")
+        warnings = []
+        if omitted:
+            warnings.append(
+                f"{sum(omitted.values())} objetos RTD de outros tipos ficaram fora da conversão de barras."
+            )
+        return members, warnings
