@@ -4,3 +4,4 @@ __pycache__/
 *.rtd
 *.ifc
 *_3D.html
+*.dxf

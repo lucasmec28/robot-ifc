@@ -33,6 +33,15 @@ python -m streamlit run app.py
 
 Os encaixes disponíveis são extremidades de eixos, pontos médios, vértices da malha e pontos livres em faces. Para medidas entre eixos de barras, prefira os nós. Para folgas físicas entre perfis, use vértices ou faces. Em faces curvas, a medição segue a malha exibida. O deslocamento e as medidas usam os eixos globais do modelo.
 
+## Unifilar DXF 3D
+
+Abra o RTD ou IFC e clique em **Baixar unifilar DXF**. O arquivo contém entidades LINE no espaço de modelo, em metros, com as coordenadas X, Y e Z. As camadas agrupam as barras por seção quando esse dado está disponível. O identificador da barra, a seção e o GlobalId disponível ficam nos dados estendidos (XDATA, aplicativo ROBOT_IFC). Os nós de um RTD são as extremidades das linhas.
+
+- **Robot.** Cada barra exportada liga os nós inicial e final do modelo. As coordenadas vêm diretamente do RTD, inclusive para pilares e diagonais.
+- **IFC.** O conversor prioriza eixos explícitos de vigas, pilares, membros e estacas. Também aceita proxies com representação Axis e membros analíticos com eixo ou aresta de referência. Poligonais lineares são exportadas com uma LINE para cada trecho.
+- **IFC sem eixo.** Para uma extrusão prismática simples, o conversor liga os centroides das seções de início e fim. Essa linha é geométrica e pode apresentar excentricidade em relação ao eixo de cálculo. A interface informa quantas barras usaram esse recurso e lista as peças omitidas, por exemplo eixos curvos e sólidos recortados ou em malha sem eixo.
+- **IFC com representações físicas e analíticas.** Use o download correspondente ao modelo de interesse. As coordenadas estão no sistema do modelo IFC, antes de eventual transformação cartográfica. Interseções, nós próximos e extremidades excêntricas mantêm suas posições de origem.
+
 ## Escopo dos formatos
 
 A leitura direta de RTD é experimental. A versão inicial foi conferida em um modelo RV6 de 279 barras retas prismáticas com seções W, L e C. O exportador utiliza os contornos registrados no arquivo, incluindo os raios reconhecidos, a orientação local, o ângulo gama e os números originais de nós e barras. Gera um IfcMember por barra e grava identificadores, rótulos de apoios e liberações no conjunto de propriedades Robot Structural Analysis. Outros objetos RTD recebem contagem de omissão. Geometrias, perfis e organizações internas incompatíveis podem impedir a conversão.
