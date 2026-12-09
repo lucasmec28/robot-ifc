@@ -1,6 +1,7 @@
-"""IFC4 physical coordination export in metres; straight member axes."""
+"""IFC physical coordination export in metres for straight member axes."""
 
 import math
+import time
 import uuid
 from collections import defaultdict
 from functools import lru_cache
@@ -11,8 +12,14 @@ import numpy as np
 from robot import outline_parts
 
 
-def export_ifc(members, title, model_key):
-    f = ifc.file(schema="IFC4")
+EXPORT_SCHEMAS = ("IFC4", "IFC2X3")
+
+
+def export_ifc(members, title, model_key, schema="IFC4"):
+    if schema not in EXPORT_SCHEMAS:
+        raise ValueError(f"Versão IFC não suportada: {schema}")
+    is_2x3 = schema == "IFC2X3"
+    f = ifc.file(schema=schema)
     make = f.create_entity
     namespace = uuid.uuid5(uuid.NAMESPACE_URL, "robot-ifc/" + model_key)
 
@@ -99,9 +106,19 @@ def export_ifc(members, title, model_key):
             verts.append(tuple(p))
             return len(verts)
 
+        @lru_cache(None)
+        def vertex(index):
+            return point(verts[index - 1])
+
         def line(a, b):
             if a and a != b:
-                segments.append(make("IfcLineIndex", (a, b)))
+                if is_2x3:
+                    edge = make("IfcPolyline", [vertex(a), vertex(b)])
+                    segments.append(
+                        make("IfcCompositeCurveSegment", "CONTINUOUS", True, edge)
+                    )
+                else:
+                    segments.append(make("IfcLineIndex", (a, b)))
 
         last = None
         for op, vals in outline_parts(code):
@@ -124,15 +141,37 @@ def export_ifc(members, title, model_key):
                 line(last, a)
                 if len({a, mid, b}) < 3:
                     raise ValueError("Arco degenerado na seção " + name)
-                segments.append(make("IfcArcIndex", (a, mid, b)))
+                if is_2x3:
+                    circle = make(
+                        "IfcCircle", make("IfcAxis2Placement2D", point((x, y))), r
+                    )
+                    # The circle trim follows its positive direction. Reverse the
+                    # composite segment for clockwise fillets in the Robot contour.
+                    first, final = (a, b) if s > 0 else (b, a)
+                    edge = make(
+                        "IfcTrimmedCurve",
+                        circle,
+                        [vertex(first)],
+                        [vertex(final)],
+                        True,
+                        "CARTESIAN",
+                    )
+                    segments.append(
+                        make("IfcCompositeCurveSegment", "CONTINUOUS", s > 0, edge)
+                    )
+                else:
+                    segments.append(make("IfcArcIndex", (a, mid, b)))
                 last = b
         line(last, 1)
-        curve = make(
-            "IfcIndexedPolyCurve",
-            make("IfcCartesianPointList2D", verts),
-            segments,
-            False,
-        )
+        if is_2x3:
+            curve = make("IfcCompositeCurve", segments, False)
+        else:
+            curve = make(
+                "IfcIndexedPolyCurve",
+                make("IfcCartesianPointList2D", verts),
+                segments,
+                False,
+            )
         return make(
             "IfcArbitraryClosedProfileDef",
             ProfileType="AREA",
@@ -165,7 +204,7 @@ def export_ifc(members, title, model_key):
                 "IfcShapeRepresentation",
                 axis,
                 "Axis",
-                "Curve3D",
+                "GeometricCurveSet" if is_2x3 else "Curve3D",
                 [make("IfcPolyline", [origin, point((0, 0, length))])],
             ),
             make("IfcShapeRepresentation", body, "Body", "SweptSolid", [solid]),
@@ -177,7 +216,7 @@ def export_ifc(members, title, model_key):
             ObjectPlacement=make("IfcLocalPlacement", parent_place, basis),
             Representation=make("IfcProductDefinitionShape", Representations=reps),
             Tag=str(m.number),
-            PredefinedType="MEMBER",
+            **({} if is_2x3 else {"PredefinedType": "MEMBER"}),
         )
         fields = [
             ("Número da barra", "IfcInteger", m.number),
@@ -213,19 +252,26 @@ def export_ifc(members, title, model_key):
         all_parts.append(obj)
         groups[(swept, m.material)].append(obj)
     for i, ((p, mat), objects) in enumerate(groups.items()):
-        mp = make(
-            "IfcMaterialProfile",
-            Name=p.ProfileName,
-            Profile=p,
-            Material=material(mat) if mat else None,
-        )
-        group = make("IfcMaterialProfileSet", Name=p.ProfileName, MaterialProfiles=[mp])
-        usage = make("IfcMaterialProfileSetUsage", ForProfileSet=group)
+        if is_2x3:
+            if not mat:
+                continue
+            assignment = material(mat)
+        else:
+            mp = make(
+                "IfcMaterialProfile",
+                Name=p.ProfileName,
+                Profile=p,
+                Material=material(mat) if mat else None,
+            )
+            group = make(
+                "IfcMaterialProfileSet", Name=p.ProfileName, MaterialProfiles=[mp]
+            )
+            assignment = make("IfcMaterialProfileSetUsage", ForProfileSet=group)
         make(
             "IfcRelAssociatesMaterial",
             GlobalId=gid(f"mat/{i}"),
             RelatedObjects=objects,
-            RelatingMaterial=usage,
+            RelatingMaterial=assignment,
         )
     make(
         "IfcRelContainedInSpatialStructure",
@@ -233,6 +279,23 @@ def export_ifc(members, title, model_key):
         RelatedElements=all_parts,
         RelatingStructure=container,
     )
-    f.header.file_name.name = title + ".ifc"
+    if is_2x3:
+        org = make("IfcOrganization", Name="Robot IFC")
+        user = make(
+            "IfcPersonAndOrganization",
+            make("IfcPerson", FamilyName="Conversor Robot IFC"),
+            org,
+        )
+        application = make("IfcApplication", org, "1", "Robot IFC", "robot-ifc")
+        history = make(
+            "IfcOwnerHistory",
+            OwningUser=user,
+            OwningApplication=application,
+            ChangeAction="ADDED",
+            CreationDate=int(time.time()),
+        )
+        for entity in f.by_type("IfcRoot"):
+            entity.OwnerHistory = history
+    f.header.file_name.name = title + ("_IFC2x3.ifc" if is_2x3 else ".ifc")
     f.header.file_name.originating_system = "Robot IFC / IfcOpenShell"
     return f

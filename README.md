@@ -1,6 +1,6 @@
 # Robot IFC
 
-Aplicativo Streamlit para converter barras do Autodesk Robot em IFC4 e inspecionar modelos IFC em 3D. A página inicial traz um pórtico de exemplo com dez barras. O modelo de demonstração é gerado pelo aplicativo.
+Aplicativo Streamlit para converter barras do Autodesk Robot em IFC4 ou IFC2x3 e inspecionar modelos IFC em 3D. A página inicial traz um pórtico de exemplo com dez barras. O modelo de demonstração é gerado pelo aplicativo.
 
 ## Publicar no Streamlit Community Cloud
 
@@ -20,7 +20,7 @@ python -m streamlit run app.py
 
 ## Abrir, inspecionar e medir
 
-- Carregue um arquivo `.rtd` ou `.ifc` de até 80 MB. Com um RTD compatível, use **Baixar IFC4** para obter o modelo convertido. **Baixar visualizador offline** gera um HTML com a geometria e propriedades do arquivo aberto. Abra esse HTML em um navegador com WebGL.
+- Carregue um arquivo `.rtd` ou `.ifc` de até 80 MB. Com um RTD compatível, clique em **Baixar IFC4** ou **Baixar IFC2x3** para obter a versão desejada. O arquivo IFC2x3 recebe o sufixo `_IFC2x3.ifc`. **Baixar visualizador offline** gera um HTML com a geometria e propriedades do arquivo aberto. Abra esse HTML em um navegador com WebGL.
 - Clique em uma peça ou pesquise por número, seção ou nome. O painel mostra os dados disponíveis, incluindo material, nós, comprimento do eixo, ângulo gama e identificador IFC.
 - Em **Exibição**, ligue os números das barras, nomes das seções, números dos nós, apoios, liberações e cores por seção. O triângulo azul indica apoio nodal. O círculo magenta identifica uma extremidade com grau de liberdade liberado. O painel mostra os graus de liberdade nos eixos locais da barra.
 - Em **Medição**, escolha uma ferramenta e clique nos pontos do modelo. Use a roda para ampliar e confira o realce do encaixe. Os resultados ficam no painel e na vista até desfazer ou limpar. A unidade pode ser alterada entre metros e milímetros.

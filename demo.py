@@ -2,7 +2,7 @@ from robot import Member
 from exchange import export_ifc
 
 
-def example():
+def example(schema="IFC4"):
     nodes = {
         1: (0.0, 0.0, 0.0),
         2: (4.0, 0.0, 0.0),
@@ -70,4 +70,4 @@ def example():
                 freedoms=("RY, RZ", "RY, RZ") if brace else ("", ""),
             )
         )
-    return export_ifc(members, "Pórtico de demonstração", "demo-v1")
+    return export_ifc(members, "Pórtico de demonstração", "demo-v1", schema)
