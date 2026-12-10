@@ -91,6 +91,26 @@ def outline_parts(code):
     return parts
 
 
+def selected_elements(selection, dense, groups, sparse, member):
+    """Decode the dense and sparse inverted bitmaps used by RV6 OEATR."""
+    mode, start, count, _ = selection
+    words = dense if mode == 2 else sparse
+    if mode not in (2, 4) or start < 1 or count < 1 or start + count - 1 > len(words):
+        raise ValueError(f"Lista de elementos inválida na barra {member}.")
+    if mode == 2:
+        blocks = range(1, count + 1)
+    else:
+        if start + count - 1 > len(groups):
+            raise ValueError(f"Lista de elementos inválida na barra {member}.")
+        blocks = groups[start - 1 : start - 1 + count]
+    for group, mask in zip(blocks, words[start - 1 : start - 1 + count], strict=True):
+        if group < 1:
+            raise ValueError(f"Lista de elementos inválida na barra {member}.")
+        for bit in range(32):
+            if not (mask & (1 << bit)):
+                yield 32 * (group - 1) + bit + 1
+
+
 def parse_rtd(data):
     with olefile.OleFileIO(io.BytesIO(data)) as doc:
         r, lib = Records(doc, "RV6STR"), Records(doc, "RV6STR.003")
@@ -124,6 +144,7 @@ def parse_rtd(data):
         masks = lib.ids("RLFLG", "H") if releases else []
         bins, masks_by_bin = r.ids("OFDAT/OETYP"), r.ids("OFDAT/OEDAT")
         selections = r.values("OFDAT/OEATR", "4i")
+        dense = r.ids("OFDAT/OEREC") if doc.exists("RV6STR/OFDAT/OEREC") else []
         members, omitted = [], Counter()
         found = set()
         objects = zip(
@@ -133,9 +154,7 @@ def parse_rtd(data):
             r.ids("OFDAT/OBA06"),
             strict=True,
         )
-        for (num, active, kind, idx), selection in zip(
-            objects, selections, strict=True
-        ):
+        for slot, (num, active, kind, idx) in enumerate(objects, start=1):
             if not num or not active:
                 continue
             if kind != 7:
@@ -157,36 +176,23 @@ def parse_rtd(data):
             si = at(sections, idx)
             # The parent member may include intermediate analytical subdivisions.
             # A curved or multi-section axis cannot be represented by one prism.
-            _, start, count, _ = selection
-            if (
-                start < 1
-                or count < 1
-                or start + count - 1 > min(len(bins), len(masks_by_bin))
-            ):
-                raise ValueError(f"Lista de elementos inválida na barra {num}.")
+            selection = at(selections, slot)
             a, b = np.array(pts)
             vec = b - a
             valid_parent = False
-            for group, mask in zip(
-                bins[start - 1 : start - 1 + count],
-                masks_by_bin[start - 1 : start - 1 + count],
-            ):
-                for bit in range(32):
-                    if mask & (1 << bit):
-                        continue
-                    fe = 32 * (group - 1) + bit + 1
-                    valid_parent |= fe == idx
-                    if at(sections, fe) != si:
-                        raise ValueError(
-                            f"Seção variável na barra {num}. Exporte esta estrutura em IFC na origem."
-                        )
-                    for ni_fe in at(ends, fe):
-                        delta = np.asarray(at(coords, ni_fe)) - a
-                        distance = np.linalg.norm(
-                            delta - np.clip(delta @ vec / (vec @ vec), 0, 1) * vec
-                        )
-                        if distance > 1e-5:
-                            raise ValueError(f"Eixo curvo ou poligonal na barra {num}.")
+            for fe in selected_elements(selection, dense, bins, masks_by_bin, num):
+                valid_parent |= fe == idx
+                if at(sections, fe) != si:
+                    raise ValueError(
+                        f"Seção variável na barra {num}. Exporte esta estrutura em IFC na origem."
+                    )
+                for ni_fe in at(ends, fe):
+                    delta = np.asarray(at(coords, ni_fe)) - a
+                    distance = np.linalg.norm(
+                        delta - np.clip(delta @ vec / (vec @ vec), 0, 1) * vec
+                    )
+                    if distance > 1e-5:
+                        raise ValueError(f"Eixo curvo ou poligonal na barra {num}.")
             if not valid_parent:
                 raise ValueError(f"Elemento principal não confirmado na barra {num}.")
             label = at(sec_names, si)
