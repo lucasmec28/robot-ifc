@@ -8,7 +8,7 @@ from functools import lru_cache
 import ezdxf
 import ifcopenshell.geom as geom
 import numpy as np
-from ezdxf import units, zoom
+from ezdxf import bbox, units
 from ezdxf.lldxf.const import INVALID_NAME_CHARACTERS
 from ifcopenshell.util import element, placement, shape, unit
 
@@ -215,6 +215,14 @@ def from_ifc(model):
     return results
 
 
+# AutoCAD also rejects commas and vertical bars in layer names. Preserve the
+# source designation separately in XDATA, including its decimal separator.
+_INVALID_LAYER = re.compile(
+    "[" + re.escape(INVALID_NAME_CHARACTERS) + r"|\x00-\x20\x7f]"
+)
+_LAYER_COLORS = (7, 3, 4, 5, 6, 2, 1, 30, 90, 140, 200, 230, 50, 110, 160, 22, 74, 132, 212)
+
+
 def write_dxf(axes):
     doc = ezdxf.new("R2010", units=units.M)
     doc.appids.new("ROBOT_IFC")
@@ -223,22 +231,15 @@ def write_dxf(axes):
 
     def layer_for(section):
         if section not in layers:
-            base = (
-                "EIXO_"
-                + re.sub(
-                    "[" + re.escape(INVALID_NAME_CHARACTERS) + r"|\x00-\x1f\x7f]",
-                    "_",
-                    section or "SEM_SECAO",
-                )[:160]
-            )
+            label = (section or "").strip().replace(",", ".") or "SEM_SECAO"
+            base = "EIXO_" + _INVALID_LAYER.sub("_", label)[:160]
             name = base
             n = 1
             while name in doc.layers:
                 n += 1
                 name = f"{base}_{n}"
-            doc.layers.new(
-                name, dxfattribs={"color": (7, 3, 4, 5, 6, 2, 1)[len(layers) % 7]}
-            )
+            color = _LAYER_COLORS[len(layers) % len(_LAYER_COLORS)]
+            doc.layers.new(name, dxfattribs={"color": color})
             layers[section] = name
         return layers[section]
 
@@ -263,7 +264,14 @@ def write_dxf(axes):
             line = msp.add_line(start, end, dxfattribs={"layer": layer})
             if data:
                 line.set_xdata("ROBOT_IFC", data)
-    zoom.extents(msp)
-    buf = io.StringIO()
+    box = bbox.extents(msp, fast=True)
+    if box.has_data:
+        msp.reset_extents(box.extmin, box.extmax)
+        # ezdxf skips the header update when either corner is (0, 0, 0).
+        doc.header["$EXTMIN"] = box.extmin
+        doc.header["$EXTMAX"] = box.extmax
+        height = max(box.size.y, box.size.x / 1.34) or box.size.z or 1.0
+        doc.set_modelspace_vport(height * 1.1, box.center.xy)
+    buf = io.StringIO(newline="\r\n")
     doc.write(buf)
     return buf.getvalue().encode("utf-8")

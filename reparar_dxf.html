@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Corrigir unifilar DXF • Robot IFC</title>
+<style>
+:root {color-scheme:light dark;font:15px/1.45 system-ui,sans-serif}
+body {margin:4px auto;max-width:1100px}
+p {margin:3px 0 12px}
+nav {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+button,a {font:inherit;font-weight:550;border-radius:8px;padding:8px 15px;cursor:pointer;border:1px solid #82969080;color:inherit;background:transparent;text-decoration:none}
+button:hover,a:hover {border-color:#177568}
+#save {color:white;background:#146d61}
+output {display:block;margin-top:10px}
+</style>
+<p>Selecione o unifilar DXF exportado pelo Robot IFC. A correção é feita no navegador, sem enviar o arquivo ao servidor.</p>
+<nav>
+<input type="file" accept=".dxf" id="source" hidden>
+<button id="open">Selecionar DXF anterior</button>
+<a id="save" hidden>Baixar DXF corrigido</a>
+<a id="legacy" hidden>Baixar DXF R12</a>
+</nav>
+<output id="info" aria-live="polite"></output>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const colors = [7,3,4,5,6,2,1,30,90,140,200,230,50,110,160,22,74,132,212];
+function check(ok) {
+  if (!ok) throw Error("Selecione o DXF 3D original gerado pelo Robot IFC, com entidades LINE e perfis por camada.");
+}
+function repair(text) {
+  // This is a narrow editor for this app's own ASCII DXF, never a general CAD importer.
+  const rows = text.replace(/\r?\n$/, "").split(/\r?\n/);
+  check(rows.length % 2 === 0 && rows.at(-1) === "EOF");
+  const groups = [], layers = new Map(), used = new Set(), segments = [];
+  const lo = [Infinity,Infinity,Infinity], hi = [-Infinity,-Infinity,-Infinity];
+  let section = "";
+  for (let i=0; i<rows.length;) {
+    check(Number(rows[i])===0);
+    const type=rows[i+1], fields=new Map();
+    i+=2;
+    while (i<rows.length && Number(rows[i])!==0) {
+      const code=Number(rows[i]);
+      check(Number.isInteger(code));
+      fields.set(code,i+1);
+      i+=2;
+    }
+    const get = k => rows[fields.get(k)];
+    if (type==="SECTION") section=get(2);
+    if (type==="ENDSEC") section="";
+    if (type==="LAYER" && section==="TABLES" && get(2)?.startsWith("EIXO_")) {
+      const original=get(2);
+      const base=original.replace(/,/g,".").replace(/[|\s]/g,"_");
+      let name=base, n=1;
+      while (used.has(name.toUpperCase())) name=base+"_"+(++n);
+      used.add(name.toUpperCase());
+      const color=colors[layers.size%colors.length];
+      layers.set(original,{name,color});
+      rows[fields.get(2)]=name;
+      if (fields.has(62)) rows[fields.get(62)]=String(color);
+    }
+    if (section==="ENTITIES" && type!=="SECTION") {
+      const layer=layers.get(get(8));
+      check(type==="LINE" && layer && get(1001)==="ROBOT_IFC" && !Number(get(67)));
+      const pts=[10,20,30,11,21,31].map(code=>get(code));
+      pts.forEach((value,j)=>{
+        check(value?.trim() && Number.isFinite(Number(value)));
+        lo[j%3]=Math.min(lo[j%3],Number(value));
+        hi[j%3]=Math.max(hi[j%3],Number(value));
+      });
+      rows[fields.get(8)]=layer.name;
+      segments.push({layer,pts});
+    }
+    if (type==="LAYOUT" || type==="VPORT") groups.push({type,fields});
+  }
+  check(segments.length && layers.size);
+  const height=1.1*(Math.max(hi[1]-lo[1],(hi[0]-lo[0])/1.34) || (hi[2]-lo[2]) || 1);
+  for (const {type,fields} of groups) {
+    if (type==="LAYOUT" && rows[fields.get(1)]==="Model") {
+      [14,24,34,15,25,35].forEach((k,j)=>{if(fields.has(k)) rows[fields.get(k)]=String([...lo,...hi][j]);});
+    }
+    if (type==="VPORT" && rows[fields.get(2)]==="*Active" && fields.has(40))
+      rows[fields.get(40)]=String(height);
+  }
+  for (let i=0;i<rows.length && rows[i+1]!=="ENDSEC";i+=2) {
+    if (Number(rows[i])!==9) continue;
+    const key=rows[i+1];
+    if (key==="$EXTMIN" || key==="$EXTMAX")
+      (key==="$EXTMIN"?lo:hi).forEach((v,j)=>{rows[i+3+2*j]=String(v);});
+  }
+  // A second, plain R12 drawing with portable layer names and no XDATA.
+  const out=[];
+  function put(...values){for(let i=0;i<values.length;i+=2) out.push(String(values[i]).padStart(3),values[i+1]);}
+  put(0,"SECTION",2,"HEADER",9,"$ACADVER",1,"AC1009",9,"$EXTMIN",10,lo[0],20,lo[1],30,lo[2],
+      9,"$EXTMAX",10,hi[0],20,hi[1],30,hi[2],0,"ENDSEC");
+  put(0,"SECTION",2,"TABLES",0,"TABLE",2,"LTYPE",70,1,0,"LTYPE",2,"CONTINUOUS",
+      70,0,3,"Solid line",72,65,73,0,40,0,0,"ENDTAB",0,"TABLE",2,"LAYER",70,layers.size+1);
+  function layerDef(name,color){put(0,"LAYER",2,name,70,0,62,color,6,"CONTINUOUS");}
+  layerDef("0",7);
+  used.clear();
+  for (const layer of layers.values()) {
+    const base=layer.name.toUpperCase().replace(/[^A-Z0-9_-]/g,"_").slice(0,31);
+    let id=base, n=1;
+    while (used.has(id)) {const suffix="_"+(++n);id=base.slice(0,31-suffix.length)+suffix;}
+    used.add(id);
+    layer.legacy=id;
+    layerDef(id,layer.color);
+  }
+  put(0,"ENDTAB",0,"ENDSEC",0,"SECTION",2,"BLOCKS",0,"ENDSEC",0,"SECTION",2,"ENTITIES");
+  for (const {layer,pts:p} of segments)
+    put(0,"LINE",8,layer.legacy,10,p[0],20,p[1],30,p[2],11,p[3],21,p[4],31,p[5]);
+  put(0,"ENDSEC",0,"EOF");
+  return {fixed:rows.join("\r\n")+"\r\n", legacy:out.join("\r\n")+"\r\n", count:segments.length, layers:layers.size};
+}
+function link(id, data, name) {
+  const a=el(id);
+  a.href=URL.createObjectURL(new Blob([data],{type:"application/dxf"}));
+  a.download=name;
+  a.hidden=false;
+}
+el("open").onclick=()=>el("source").click();
+el("source").onchange=async e=>{
+  const f=e.target.files[0];
+  if(!f) return;
+  for (const a of [el("save"),el("legacy")]) {
+    if (a.href) URL.revokeObjectURL(a.href);
+    a.hidden=true;
+  }
+  el("open").disabled=true;
+  try {
+    if (f.size>32*1024*1024) throw Error("Para um DXF acima de 32 MB, exporte novamente a partir do RTD ou IFC.");
+    const result=repair(new TextDecoder("utf-8",{fatal:true}).decode(await f.arrayBuffer()));
+    const name=f.name.replace(/\.dxf$/i,"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Za-z0-9_-]+/g,"_");
+    link("save",result.fixed,name+"_corrigido.dxf");
+    link("legacy",result.legacy,name+"_R12.dxf");
+    el("info").textContent=result.count+" linhas 3D em "+result.layers+" layers. Use o DXF corrigido para manter os dados das barras. O R12 contém só os eixos em metros e as layers.";
+  } catch(err) {el("info").textContent=err.message;}
+  finally {el("open").disabled=false;e.target.value="";}
+};
+</script>
+</html>

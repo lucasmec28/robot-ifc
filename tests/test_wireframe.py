@@ -8,7 +8,7 @@ from ifcopenshell.util import shape, unit
 
 from demo import example
 from robot import Member
-from wireframe import from_ifc, from_robot, write_dxf
+from wireframe import Axis, from_ifc, from_robot, write_dxf
 
 
 class WireframeTest(unittest.TestCase):
@@ -17,7 +17,8 @@ class WireframeTest(unittest.TestCase):
             Member(14, (8, 42), ((1.0, 2.0, 3.0), (4.0, 6.0, 8.0)), "W/1", "Aço", ""),
             Member(27, (42, 19), ((4.0, 6.0, 8.0), (4.0, 6.0, 10.0)), "W:1", "Aço", ""),
         ]
-        doc = ezdxf.read(io.StringIO(write_dxf(from_robot(members).axes).decode()))
+        content = write_dxf(from_robot(members).axes)
+        doc = ezdxf.read(io.StringIO(content.decode(), newline=None))
         self.assertFalse(doc.audit().has_errors)
         self.assertEqual(doc.units, ezdxf.units.M)
         lines = list(doc.modelspace())
@@ -28,6 +29,27 @@ class WireframeTest(unittest.TestCase):
             self.assertEqual(
                 line.get_xdata("ROBOT_IFC")[0].value, f"BARRA={member.number}"
             )
+
+    def test_layers_and_drawing_extents_for_autocad(self):
+        sections = ["W250x18,5", "W250x18,5", "W250x18.5", "2 L70x5", "A|B"]
+        data = write_dxf([
+            Axis(str(i), section, [((i, 0, 0), (i, 3, 2))])
+            for i, section in enumerate(sections)
+        ])
+        self.assertTrue(data.endswith(b"EOF\r\n"))
+        doc = ezdxf.read(io.StringIO(data.decode(), newline=None))
+        self.assertFalse(doc.audit().has_errors)
+        lines = list(doc.modelspace())
+        names = [line.dxf.layer for line in lines]
+        self.assertEqual(names, [
+            "EIXO_W250x18.5", "EIXO_W250x18.5", "EIXO_W250x18.5_2",
+            "EIXO_2_L70x5", "EIXO_A_B",
+        ])
+        self.assertEqual(doc.header["$EXTMIN"], (0, 0, 0))
+        self.assertEqual(doc.header["$EXTMAX"], (4, 3, 2))
+        for line, section in zip(lines, sections, strict=True):
+            self.assertIn(line.dxf.layer, doc.layers)
+            self.assertEqual(line.get_xdata("ROBOT_IFC")[1].value, "SECAO=" + section)
 
     def test_explicit_axis_priority_and_units(self):
         for schema in ("IFC4", "IFC2X3"):

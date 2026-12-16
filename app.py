@@ -113,6 +113,14 @@ if upload is not None and upload.size > upload_limit_mb * 1_000_000:
     st.error(f"Arquivo maior que {upload_limit_mb} MB. Exporte um subconjunto do modelo.")
     st.stop()
 
+if upload is None:
+    with st.expander("Corrigir um DXF anterior"):
+        st.iframe(
+            Path(__file__).with_name("reparar_dxf.html").read_text(encoding="utf-8"),
+            height="content",
+            alt="Correção local das camadas de um unifilar DXF do Robot IFC",
+        )
+
 data = upload.getvalue() if upload else None
 title = Path(upload.name).stem if upload else "Pórtico de demonstração"
 ext = Path(upload.name).suffix.lower() if upload else ""

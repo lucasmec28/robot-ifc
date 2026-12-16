@@ -43,6 +43,10 @@ Os encaixes disponíveis são extremidades de eixos, pontos médios, vértices d
 
 ## Unifilar DXF 3D
 
+Para recuperar um DXF exportado anteriormente, deixe o campo RTD/IFC vazio e abra **Corrigir um DXF anterior**. Selecione o DXF e clique em **Baixar DXF corrigido**. O navegador processa o desenho localmente. Também é possível abrir `reparar_dxf.html` diretamente no navegador. O recurso aceita unifilares do Robot IFC de até 32 MB. A alternativa **Baixar DXF R12** conserva os eixos e as camadas, sem os dados estendidos. Use metros como unidade de inserção para o R12.
+
+O exportador substitui vírgulas por pontos e espaços por sublinhados nos nomes das camadas. Por exemplo, o perfil `W250x18,5` usa a camada `EIXO_W250x18.5`. Quando dois nomes resultam na mesma camada, recebem sufixos para manter os perfis separados.
+
 Abra o RTD ou IFC e clique em **Baixar unifilar DXF**. O arquivo contém entidades LINE no espaço de modelo, em metros, com as coordenadas X, Y e Z. As camadas agrupam as barras por seção quando esse dado está disponível. O identificador da barra, a seção e o GlobalId disponível ficam nos dados estendidos (XDATA, aplicativo ROBOT_IFC). Os nós de um RTD são as extremidades das linhas.
 
 - **Robot.** Cada barra exportada liga os nós inicial e final do modelo. As coordenadas vêm diretamente do RTD, inclusive para pilares e diagonais.
