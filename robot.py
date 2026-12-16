@@ -23,6 +23,9 @@ class Member:
     supports: tuple = ("", "")
     release: str = ""
     freedoms: tuple = ("", "")
+    # Optional RV6 section dimensions (h, b, tw, tf in metres) and design label.
+    section_dims: tuple = ()
+    design_label: str = ""
 
 
 def at(seq, index):
@@ -111,12 +114,41 @@ def selected_elements(selection, dense, groups, sparse, member):
                 yield 32 * (group - 1) + bit + 1
 
 
+def design_labels(records, labels, size):
+    """Optional design groups refer to object slots, not visible bar numbers."""
+    result = {}
+    try:
+        selections = records.values("RdmObATR", "4i")
+        keys = records.ids("RdmDtREC.LBL")
+        dense = records.ids("RdmObREC") if any(s[0] == 2 for s in selections) else []
+        groups, sparse = [], []
+        if any(s[0] == 4 for s in selections):
+            groups = records.ids("RdmObTYP")
+            sparse = records.ids("RdmObDAT")
+        for key, selection in zip(keys, selections, strict=True):
+            if key <= 0 or not selection[2]:
+                continue
+            label = at(labels, key)
+            for slot in selected_elements(selection, dense, groups, sparse, 0):
+                if slot <= size:
+                    result[slot] = label
+    except ValueError:
+        # Older or unconfigured projects may lack design labels. The member
+        # geometry and connectivity are still validated by the main reader.
+        return {}
+    return result
+
+
 def parse_rtd(data):
     with olefile.OleFileIO(io.BytesIO(data)) as doc:
         r, lib = Records(doc, "RV6STR"), Records(doc, "RV6STR.003")
         labels, links = lib.texts("Lnm"), lib.ids("LBREC")
         sec_names, mat_names = r.ids("SBREC.LBL"), r.ids("MAREC.LBL")
         sec_info, lib_sections = r.values("SBREC", "4i"), lib.values("SBREC", "4i")
+        try:
+            dimensions = lib.values("SRDIM", "33d")
+        except ValueError:
+            dimensions = []
         contours = lib.texts("SO")
         node_nums, coords = r.ids("NDNUM"), r.values("NDCOR", "3d")
         ends, sections, gammas = (
@@ -147,8 +179,10 @@ def parse_rtd(data):
         dense = r.ids("OFDAT/OEREC") if doc.exists("RV6STR/OFDAT/OEREC") else []
         members, omitted = [], Counter()
         found = set()
+        numbers = r.ids("OFDAT/OBNUM")
+        design = design_labels(r, labels, len(numbers))
         objects = zip(
-            r.ids("OFDAT/OBNUM"),
+            numbers,
             r.ids("OFDAT/OBNUM.RUI"),
             r.ids("OFDAT/OBTYP", "h"),
             r.ids("OFDAT/OBA06"),
@@ -196,7 +230,13 @@ def parse_rtd(data):
             if not valid_parent:
                 raise ValueError(f"Elemento principal não confirmado na barra {num}.")
             label = at(sec_names, si)
-            shape = at(contours, at(lib_sections, at(links, label))[0])
+            shape_id, _, dim_id, _ = at(lib_sections, at(links, label))
+            shape = at(contours, shape_id)
+            dims = ()
+            if 1 <= dim_id <= len(dimensions):
+                candidate = at(dimensions, dim_id)[14:18]
+                if all(math.isfinite(d) and d > 0 for d in candidate):
+                    dims = candidate
             mat = at(sec_info, si)[3]
             material = at(labels, at(mat_names, mat)) if mat > 0 else ""
             support = tuple(
@@ -231,6 +271,8 @@ def parse_rtd(data):
                     support,
                     release,
                     freedoms,
+                    section_dims=dims,
+                    design_label=design.get(slot, ""),
                 )
             )
         if not members:

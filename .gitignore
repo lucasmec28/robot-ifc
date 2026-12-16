@@ -5,3 +5,10 @@ __pycache__/
 *.ifc
 *_3D.html
 *.dxf
+*.rvt
+*.rfa
+*.rte
+*.r24
+*.dll
+*.exe
+*.zip

@@ -1,20 +1,106 @@
 import hashlib
+import io
+import os
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 import streamlit as st
 
 from demo import example
 from exchange import export_ifc
+from revit import export_revit
 from robot import parse_rtd
 from scene import extract, html_view, read_ifc
 from wireframe import from_ifc, from_robot, write_dxf
+
+
+def plugin_zip():
+    # Build from the add-in folder only. Never bundle uploaded projects, tests
+    # or Autodesk reference binaries.
+    folder = Path(__file__).with_name("revit2024")
+    if not (folder / "Instalar.cmd").is_file():
+        return None
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(folder.iterdir()):
+            if not path.is_file() or path.is_symlink():
+                continue
+            if path.suffix.lower() in {".cs", ".cmd", ".ps1", ".md"} or path.name == "RobotBarras.dll":
+                archive.write(path, path.name)
+    return buffer.getvalue()
+
+
+def revit_downloads(members, title, model_key):
+    st.caption(
+        "O app lê o RTD e gera um arquivo de intercâmbio .r24. "
+        "O plugin cria as peças no Revit 2024 com as famílias da sua biblioteca, sem ligações."
+    )
+    content = None
+    if members:
+        prefix = st.text_input(
+            "Prefixo das famílias no Revit (opcional)",
+            value=os.getenv("ROBOT_FAMILY_PREFIX", ""),
+            placeholder="Ex. EMP-",
+            max_chars=100,
+            help="O plugin filtra os nomes das famílias por este início. Deixe vazio para consultar todas.",
+        )
+        try:
+            content = export_revit(members, title, model_key, prefix)
+        except (ValueError, TypeError, ArithmeticError) as e:
+            st.warning(f"Não foi possível gerar o arquivo .r24. {str(e)[:260]}")
+    else:
+        st.info("Abra um arquivo .rtd para conferir as seções e baixar as barras.")
+
+    with st.container(horizontal=True):
+        if content:
+            st.download_button(
+                "Baixar barras .r24", content, title + ".r24",
+                "application/octet-stream", type="primary", on_click="ignore",
+            )
+        plugin = plugin_zip()
+        if plugin:
+            st.download_button(
+                "Baixar plugin Revit 2024", plugin, "RobotBarras-Revit2024.zip",
+                "application/zip", on_click="ignore",
+            )
+    st.caption(
+        "Extraia o ZIP e execute Instalar.cmd com o Revit fechado. Abra um projeto vazio ou um modelo "
+        "com as famílias carregadas. Em Complementos → Ferramentas externas → Robot - Importar "
+        "barras, selecione o .r24. Use os tipos do projeto ou escolha outro RVT 2024 como biblioteca. Confira as sugestões e salve como .rvt."
+    )
+    if not content:
+        return
+    roles = {"column": "Pilar", "beam": "Viga", "brace": "Contraventamento"}
+    profiles = ET.fromstring(content).findall("Profiles/Profile")
+    rows, warnings = [], {}
+    for profile in profiles:
+        p = profile.attrib
+        count = int(p["count"])
+        if p["warning"]:
+            group = p["name"], p["warning"]
+            warnings[group] = warnings.get(group, 0) + count
+        rows.append({
+            "Seção no Robot": p["name"], "Função": roles[p["role"]],
+            "Barras": count, "Forma": p["shape"],
+            "Altura (mm)": float(p["h"]), "Largura (mm)": float(p["b"]),
+            "Alma (mm)": float(p["tw"]), "Mesa (mm)": float(p["tf"]),
+        })
+    for (name, message), count in warnings.items():
+        st.warning(f"{name} · {count} barras · {message}")
+    st.caption(
+        f"{len(members)} barras em {len(rows)} grupos. O plugin compara as dimensões "
+        "com as famílias disponíveis e pede revisão quando há dúvidas."
+    )
+    st.dataframe(rows, hide_index=True, width="stretch")
+
 
 st.set_page_config(
     page_title="Robot IFC · LRO", layout="wide", initial_sidebar_state="collapsed"
 )
 st.title("Robot IFC")
 st.caption(
-    "Conversão de modelos do Robot em IFC, exportação de unifilar DXF 3D e inspeção de estruturas."
+    "Barras do Robot para Revit 2024, conversão em IFC, unifilar DXF 3D e inspeção de estruturas."
 )
 upload = st.file_uploader(
     "Abrir modelo RTD ou IFC",
@@ -29,13 +115,29 @@ key = (title, ext, model_key)
 if data is not None and len(data) > 80 * 1024**2:
     st.error("Arquivo maior que 80 MB. Exporte um subconjunto do modelo.")
     st.stop()
+
+# Render Revit independently, even if IFC generation or tessellation fails.
+members, rtd_notes = [], []
+if ext == ".rtd":
+    try:
+        if st.session_state.get("rtd_key") != model_key:
+            bars, messages = parse_rtd(data)
+            st.session_state.update(rtd_key=model_key, rtd_bars=bars, rtd_notes=messages)
+        members, rtd_notes = st.session_state.rtd_bars, st.session_state.rtd_notes
+    except Exception as e:
+        st.error(f"Não foi possível abrir o modelo. {str(e)[:380]}")
+        st.stop()
+else:
+    for field in ("rtd_key", "rtd_bars", "rtd_notes"):
+        st.session_state.pop(field, None)
+with st.expander("Revit 2024", expanded=bool(members)):
+    revit_downloads(members, title, model_key)
 if st.session_state.get("wireframe_export_key") != key:
     try:
         with st.spinner("Preparando o modelo 3D…"):
-            notes = []
+            notes = list(rtd_notes)
             downloads = {}
             if ext == ".rtd":
-                members, notes = parse_rtd(data)
                 try:
                     model = export_ifc(members, title, model_key)
                 except (ValueError, TypeError, RuntimeError) as e:

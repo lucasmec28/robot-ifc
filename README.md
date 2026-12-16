@@ -1,6 +1,6 @@
 # Robot IFC
 
-Aplicativo Streamlit para converter barras do Autodesk Robot em IFC4 ou IFC2x3 e inspecionar modelos IFC em 3D. A página inicial traz um pórtico de exemplo com dez barras. O modelo de demonstração é gerado pelo aplicativo.
+Aplicativo Streamlit para converter barras do Autodesk Robot em pacotes de barras para Revit 2024, IFC4 ou IFC2x3 e inspecionar modelos IFC em 3D. A página inicial traz um pórtico de exemplo com dez barras. O modelo de demonstração é gerado pelo aplicativo.
 
 ## Publicar no Streamlit Community Cloud
 
@@ -17,6 +17,14 @@ Para executar localmente com Python 3.12, use um ambiente virtual e execute os c
 python -m pip install -r requirements.txt
 python -m streamlit run app.py
 ```
+
+## Barras para o Revit 2024
+
+Carregue um RTD e abra **Revit 2024** para baixar o pacote `.r24` e o complemento. O aplicativo gera os dados das barras diretamente a partir do RTD. O complemento cria os elementos físicos com tipos do projeto ou de uma biblioteca RVT 2024. A variável de ambiente opcional `ROBOT_FAMILY_PREFIX` preenche o filtro inicial das famílias.
+
+Consulte o [guia do complemento](revit2024/LEIA-ME.md) para instalação, critérios de correspondência e limites da leitura RV6. O ZIP é montado pelo app com os arquivos em `revit2024/`. Se a DLL não estiver presente, o instalador compila os fontes no Windows com as referências locais do Revit 2024.
+
+Para testar o aplicativo execute `python -m unittest discover -s tests`. Para conferir o contrato do pacote e as regras de correspondência fora do Revit, compile `tests/ContractTests.cs` com `revit2024/Contract.cs` e referências a System.Core, System.Xml e System.Xml.Linq. Execute o programa sem argumentos para rodar os testes ou passe um arquivo `.r24` e um catálogo de tipos separado por ponto e vírgula. O cabeçalho é `family;type;category;shape;h;b;tw;tf`, com category igual a column ou framing e dimensões em mm com ponto decimal.
 
 ## Abrir, inspecionar e medir
 
