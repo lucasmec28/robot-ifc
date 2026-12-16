@@ -12,3 +12,6 @@ __pycache__/
 *.dll
 *.exe
 *.zip
+
+# Somente o complemento distribuído pelo app
+!revit2024/RobotBarras.dll
