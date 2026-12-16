@@ -102,19 +102,22 @@ st.title("Robot IFC")
 st.caption(
     "Barras do Robot para Revit 2024, conversão em IFC, unifilar DXF 3D e inspeção de estruturas."
 )
+upload_limit_mb = st.get_option("server.maxUploadSize")
 upload = st.file_uploader(
     "Abrir modelo RTD ou IFC",
     type=["rtd", "ifc"],
-    help="Até 80 MB. Sem arquivo, o visualizador mostra um pórtico de demonstração.",
+    help=f"Até {upload_limit_mb} MB. Sem arquivo, o visualizador mostra um pórtico de demonstração.",
 )
+# Match the decimal MB shown by the Streamlit file uploader.
+if upload is not None and upload.size > upload_limit_mb * 1_000_000:
+    st.error(f"Arquivo maior que {upload_limit_mb} MB. Exporte um subconjunto do modelo.")
+    st.stop()
+
 data = upload.getvalue() if upload else None
 title = Path(upload.name).stem if upload else "Pórtico de demonstração"
 ext = Path(upload.name).suffix.lower() if upload else ""
 model_key = hashlib.sha256(data).hexdigest() if data is not None else "demo"
 key = (title, ext, model_key)
-if data is not None and len(data) > 80 * 1024**2:
-    st.error("Arquivo maior que 80 MB. Exporte um subconjunto do modelo.")
-    st.stop()
 
 # Render Revit independently, even if IFC generation or tessellation fails.
 members, rtd_notes = [], []

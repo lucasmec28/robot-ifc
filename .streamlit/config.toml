@@ -1,5 +1,5 @@
 [server]
-maxUploadSize = 80
+maxUploadSize = 300
 [theme]
 primaryColor = "#177568"
 font = "sans serif"
