@@ -151,11 +151,9 @@ def parse_rtd(data):
             dimensions = []
         contours = lib.texts("SO")
         node_nums, coords = r.ids("NDNUM"), r.values("NDCOR", "3d")
-        ends, sections, gammas = (
-            r.values("ELDAT", "2i"),
-            r.ids("ELA01"),
-            r.ids("ELANG", "d"),
-        )
+        ends, sections = r.values("ELDAT", "2i"), r.ids("ELA01")
+        gammas = r.ids("ELANG", "d") if doc.exists("RV6STR/ELANG") else []
+        default_angles = []
 
         def assignments(record):
             if not doc.exists("RV6STR/" + record):
@@ -174,9 +172,10 @@ def parse_rtd(data):
         supports, releases = assignments("SUREC"), assignments("RLREC")
         definitions = lib.values("RLREC", "2i") if releases else []
         masks = lib.ids("RLFLG", "H") if releases else []
-        bins, masks_by_bin = r.ids("OFDAT/OETYP"), r.ids("OFDAT/OEDAT")
         selections = r.values("OFDAT/OEATR", "4i")
-        dense = r.ids("OFDAT/OEREC") if doc.exists("RV6STR/OFDAT/OEREC") else []
+        # RV6 omits unused bitmap tables. Read each format once, on the first
+        # active bar that references it. Inactive slots may contain stale modes.
+        dense = bins = masks_by_bin = None
         members, omitted = [], Counter()
         found = set()
         numbers = r.ids("OFDAT/OBNUM")
@@ -200,7 +199,13 @@ def parse_rtd(data):
             ni = at(ends, idx)
             pts = tuple(at(coords, n) for n in ni)
             ids = tuple(at(node_nums, n) for n in ni)
-            gamma = at(gammas, idx)
+            # RV6 can omit trailing angle records. Never shift a stored angle
+            # to another member or replace an invalid numeric value.
+            if idx > len(gammas):
+                gamma = 0.0
+                default_angles.append(num)
+            else:
+                gamma = at(gammas, idx)
             if (
                 not all(math.isfinite(t) for p in pts for t in p)
                 or not math.isfinite(gamma)
@@ -211,6 +216,11 @@ def parse_rtd(data):
             # The parent member may include intermediate analytical subdivisions.
             # A curved or multi-section axis cannot be represented by one prism.
             selection = at(selections, slot)
+            if selection[0] == 2 and dense is None:
+                dense = r.ids("OFDAT/OEREC")
+            elif selection[0] == 4 and bins is None:
+                bins = r.ids("OFDAT/OETYP")
+                masks_by_bin = r.ids("OFDAT/OEDAT")
             a, b = np.array(pts)
             vec = b - a
             valid_parent = False
@@ -278,6 +288,18 @@ def parse_rtd(data):
         if not members:
             raise ValueError("O RTD não contém barras RV6 compatíveis.")
         warnings = []
+        if default_angles:
+            if len(default_angles) == 1:
+                affected = f"na barra {default_angles[0]}"
+            else:
+                listed = ", ".join(map(str, default_angles[:20]))
+                if len(default_angles) > 20:
+                    listed += ", …"
+                affected = f"em {len(default_angles)} barras ({listed})"
+            warnings.append(
+                f"Ângulo gama ausente {affected}. O app adotou 0°. "
+                "Confira a orientação da seção no Robot."
+            )
         if omitted:
             warnings.append(
                 f"{sum(omitted.values())} objetos RTD de outros tipos ficaram fora da conversão de barras."

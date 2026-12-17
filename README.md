@@ -58,6 +58,8 @@ Abra o RTD ou IFC e clique em **Baixar unifilar DXF**. O arquivo contém entidad
 
 A leitura direta de RTD é experimental. A versão inicial foi conferida em um modelo RV6 de 279 barras retas prismáticas com seções W, L e C. O exportador utiliza os contornos registrados no arquivo, incluindo os raios reconhecidos, a orientação local, o ângulo gama e os números originais de nós e barras. Gera um IfcMember por barra e grava identificadores, rótulos de apoios e liberações no conjunto de propriedades Robot Structural Analysis. Outros objetos RTD recebem contagem de omissão. Geometrias, perfis e organizações internas incompatíveis podem impedir a conversão.
 
+O leitor identifica como cada barra está armazenada e consulta apenas as tabelas usadas pelo modelo. Se faltar o ângulo gama de uma barra, o app adota 0° e informa o número da barra para conferência. Verifique a orientação desses perfis no Robot antes de utilizar o modelo convertido.
+
 O IFC de saída é um modelo geométrico de coordenação, em metros. O escopo do exportador cobre eixos retos, seções constantes e posicionamento pelos eixos nodais. Excentricidades, painéis, ligações detalhadas, cargas, combinações e resultados de análise ficam fora desse escopo. Confira o posicionamento quando o modelo usar offsets ou pontos de inserção especiais.
 
 A leitura de IFC usa IfcOpenShell para gerar as malhas dos elementos físicos. Os dados disponíveis dependem do autor do arquivo. Eixos retos explícitos habilitam os encaixes por extremidade e ponto médio. Identificadores de nós e símbolos de apoio e liberação são lidos das propriedades Robot gravadas por este conversor. Elementos com representação que não possam ser tessalados são informados na interface.

@@ -93,7 +93,7 @@ class ReaderTest(unittest.TestCase):
     """Synthetic RV6 records. These test optional streams, not specific releases."""
 
     @staticmethod
-    def streams():
+    def streams(modes=(4,), angles=(0.0,)):
         files = {}
 
         def block(name, fmt, *rows):
@@ -118,18 +118,28 @@ class ReaderTest(unittest.TestCase):
         block(r + "SBREC.LBL", "i", (1,))
         block(r + "MAREC.LBL", "i", (2,))
         block(r + "SBREC", "4i", (1, 0, 1, 1))
-        block(r + "NDNUM", "i", (31,), (80,))
-        block(r + "NDCOR", "3d", (0, 0, 0), (2, 0, 0))
-        block(r + "ELDAT", "2i", (1, 2))
-        block(r + "ELA01", "i", (1,))
-        block(r + "ELANG", "d", (0.0,))
-        block(r + "OFDAT/OETYP", "i", (1,))
-        block(r + "OFDAT/OEDAT", "i", (-2,))
-        block(r + "OFDAT/OEATR", "4i", (4, 1, 1, 1))
-        block(r + "OFDAT/OBNUM", "i", (25,))
-        block(r + "OFDAT/OBNUM.RUI", "i", (15,))
-        block(r + "OFDAT/OBTYP", "h", (7,))
-        block(r + "OFDAT/OBA06", "i", (1,))
+        block(r + "NDNUM", "i", (31,), (80,), (81,))
+        block(r + "NDCOR", "3d", (0, 0, 0), (2, 0, 0), (2, 2, 0))
+        indices = range(1, len(modes) + 1)
+        block(r + "ELDAT", "2i", *((i, i + 1) for i in indices))
+        block(r + "ELA01", "i", *((1,) for _ in indices))
+        if angles is not None:
+            block(r + "ELANG", "d", *((angle,) for angle in angles))
+        masks = {2: [], 4: []}
+        selections = []
+        for i, mode in enumerate(modes):
+            masks[mode].append((~(1 << i),))
+            selections.append((mode, len(masks[mode]), 1, i + 1))
+        if masks[2]:
+            block(r + "OFDAT/OEREC", "i", *masks[2])
+        if masks[4]:
+            block(r + "OFDAT/OETYP", "i", *((1,) for _ in masks[4]))
+            block(r + "OFDAT/OEDAT", "i", *masks[4])
+        block(r + "OFDAT/OEATR", "4i", *selections)
+        block(r + "OFDAT/OBNUM", "i", *((24 + i,) for i in indices))
+        block(r + "OFDAT/OBNUM.RUI", "i", *((14 + i,) for i in indices))
+        block(r + "OFDAT/OBTYP", "h", *((7,) for _ in indices))
+        block(r + "OFDAT/OBA06", "i", *((i,) for i in indices))
         basic = files.copy()
         block(r + "RdmDtREC.LBL", "i", (3,))
         block(r + "RdmObATR", "4i", (2, 1, 1, 1))
@@ -139,17 +149,50 @@ class ReaderTest(unittest.TestCase):
         block(lib + "SRDIM", "33d", dims)
         return basic, files
 
+    @staticmethod
+    def parse(records):
+        with patch("robot.olefile.OleFileIO") as reader:
+            doc = reader.return_value.__enter__.return_value
+            doc.exists.side_effect = records.__contains__
+            doc.openstream.side_effect = lambda key: io.BytesIO(records[key])
+            return parse_rtd(b"")
+
+    def test_dense_only_and_mixed_selections_with_short_angles(self):
+        for modes in ((2, 2), (2, 4), (4, 2)):
+            with self.subTest(modes=modes):
+                records, _ = self.streams(modes, (math.pi / 2,))
+                members, warnings = self.parse(records)
+                self.assertEqual([m.number for m in members], [25, 26])
+                self.assertEqual([m.gamma for m in members], [math.pi / 2, 0.0])
+                self.assertEqual([m.nodes for m in members], [(31, 80), (80, 81)])
+                self.assertEqual(len(warnings), 1)
+                self.assertIn("barra 26", warnings[0])
+
+    def test_missing_angles_warn_but_invalid_angles_still_fail(self):
+        records, _ = self.streams((2,), None)
+        (bar,), warnings = self.parse(records)
+        self.assertEqual(bar.gamma, 0.0)
+        self.assertIn("barra 25", warnings[0])
+        records, _ = self.streams((2,), (math.nan,))
+        with self.assertRaisesRegex(ValueError, "Geometria inválida"):
+            self.parse(records)
+
+    def test_missing_required_selection_records_still_fail(self):
+        for mode, name in ((2, "OEREC"), (4, "OETYP"), (4, "OEDAT")):
+            with self.subTest(name=name):
+                records, _ = self.streams((mode,))
+                del records["RV6STR/OFDAT/" + name]
+                with self.assertRaisesRegex(ValueError, name):
+                    self.parse(records)
+
     def test_layouts_with_and_without_optional_records(self):
         basic, enriched = self.streams()
         incompatible = dict(enriched)
         incompatible["RV6STR.003/SRDIM"] = bytes(4)
         incompatible["RV6STR/RdmObATR"] = bytes(4)
         for records, role in ((basic, "beam"), (enriched, "brace"), (incompatible, "beam")):
-            with self.subTest(role=role), patch("robot.olefile.OleFileIO") as reader:
-                doc = reader.return_value.__enter__.return_value
-                doc.exists.side_effect = records.__contains__
-                doc.openstream.side_effect = lambda key: io.BytesIO(records[key])
-                (m,), warnings = parse_rtd(b"")
+            with self.subTest(role=role):
+                (m,), warnings = self.parse(records)
                 self.assertEqual(warnings, [])
                 self.assertEqual(m.number, 25)
                 self.assertEqual(member_role(m), role)
