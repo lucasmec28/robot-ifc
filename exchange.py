@@ -9,10 +9,50 @@ from functools import lru_cache
 import ifcopenshell as ifc
 import numpy as np
 
-from robot import outline_parts
+from robot import outline_loops
 
 
 EXPORT_SCHEMAS = ("IFC4", "IFC2X3")
+
+
+def split_ifc_members(members):
+    """Keep axes available to other exports when a solid cannot be verified."""
+    supported, excluded = [], {}
+
+    @lru_cache(None)
+    def contour_error(code):
+        if not code:
+            return "Sem contorno ou dimensões confirmadas no RTD."
+        try:
+            outline_loops(code)
+        except ValueError as exc:
+            return str(exc)
+        return ""
+
+    for bar in members:
+        error = "" if bar.ifc_profile else contour_error(bar.outline)
+        if error:
+            excluded[bar.number] = f"{bar.section} — {error}"
+        else:
+            supported.append(bar)
+    return supported, excluded
+
+
+def _circle(parts):
+    # RV6 rounds angles to six decimals. Two nominal semicircles can leave
+    # small gaps in an indexed curve. Keep complete circles analytic instead.
+    if [op for op, _ in parts] != ["A", "A", "L"]:
+        return None
+    (_, (x, y, r, a, u)), (_, (x2, y2, r2, b, v)), (_, end) = parts
+    if r <= 0 or (x, y, r) != (x2, y2, r2):
+        return None
+    if abs(abs(u) - math.pi) > 1e-6 or abs(u - v) > 1e-6:
+        return None
+    if abs(math.remainder(a + u - b, math.tau)) > 2e-6:
+        return None
+    if math.dist(end, (x + r * math.cos(a), y + r * math.sin(a))) > 1e-6:
+        return None
+    return (x, y), r
 
 
 def export_ifc(members, title, model_key, schema="IFC4"):
@@ -95,8 +135,11 @@ def export_ifc(members, title, model_key, schema="IFC4"):
         )
         container = child
 
-    @lru_cache(None)
-    def profile(name, code):
+    def profile_curve(name, parts):
+        circle_data = _circle(parts)
+        if circle_data:
+            centre, radius = circle_data
+            return make("IfcCircle", make("IfcAxis2Placement2D", point(centre)), radius)
         verts, segments = [], []
 
         def put(p):
@@ -121,7 +164,7 @@ def export_ifc(members, title, model_key, schema="IFC4"):
                     segments.append(make("IfcLineIndex", (a, b)))
 
         last = None
-        for op, vals in outline_parts(code):
+        for op, vals in parts:
             if op == "L":
                 now = put(vals)
                 line(last, now)
@@ -172,12 +215,18 @@ def export_ifc(members, title, model_key, schema="IFC4"):
                 segments,
                 False,
             )
-        return make(
-            "IfcArbitraryClosedProfileDef",
-            ProfileType="AREA",
-            ProfileName=name,
-            OuterCurve=curve,
-        )
+        return curve
+
+    @lru_cache(None)
+    def profile(name, code, params):
+        if params:
+            kind, dimensions = params
+            position = make("IfcAxis2Placement2D", point((0, 0)))
+            return make(kind, "AREA", name, position, *dimensions)
+        outer, *holes = (profile_curve(name, parts) for parts in outline_loops(code))
+        if holes:
+            return make("IfcArbitraryProfileDefWithVoids", "AREA", name, outer, holes)
+        return make("IfcArbitraryClosedProfileDef", "AREA", name, outer)
 
     @lru_cache(None)
     def material(name):
@@ -197,7 +246,7 @@ def export_ifc(members, title, model_key, schema="IFC4"):
         y /= np.linalg.norm(y)
         y = y * math.cos(m.gamma) + np.cross(x, y) * math.sin(m.gamma)
         basis = make("IfcAxis2Placement3D", point(a), direction(x), direction(y))
-        swept = profile(m.section, m.outline)
+        swept = profile(m.section, m.outline, m.ifc_profile)
         solid = make("IfcExtrudedAreaSolid", swept, identity, z, length)
         reps = [
             make(

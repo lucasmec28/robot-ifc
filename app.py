@@ -8,7 +8,7 @@ from pathlib import Path
 import streamlit as st
 
 from demo import example
-from exchange import export_ifc
+from exchange import export_ifc, split_ifc_members
 from revit import export_revit
 from robot import parse_rtd
 from scene import extract, html_view, read_ifc
@@ -128,29 +128,49 @@ model_key = hashlib.sha256(data).hexdigest() if data is not None else "demo"
 key = (title, ext, model_key)
 
 # Render Revit independently, even if IFC generation or tessellation fails.
-members, rtd_notes = [], []
+members, ifc_members = [], []
+partial_ifc = False
 if ext == ".rtd":
     try:
-        if st.session_state.get("rtd_key") != model_key:
-            bars, messages = parse_rtd(data)
-            st.session_state.update(rtd_key=model_key, rtd_bars=bars, rtd_notes=messages)
-        members, rtd_notes = st.session_state.rtd_bars, st.session_state.rtd_notes
+        if st.session_state.get("rtd_key") != model_key or "rtd_omitted" not in st.session_state:
+            omitted = {}
+            bars, messages = parse_rtd(data, excluded=omitted)
+            st.session_state.pop("wireframe_export_key", None)
+            st.session_state.update(
+                rtd_key=model_key, rtd_bars=bars, rtd_notes=messages, rtd_omitted=omitted
+            )
+        members = st.session_state.rtd_bars
+        for msg in st.session_state.rtd_notes:
+            st.warning(msg)
+        omitted = st.session_state.rtd_omitted
+        if omitted:
+            with st.expander("Barras omitidas de todas as exportações"):
+                st.text("\n".join(f"{num} · {reason}" for num, reason in omitted.items()))
+        ifc_members, no_solid = split_ifc_members(members)
+        partial_ifc = bool(omitted or no_solid)
+        if no_solid:
+            st.warning(
+                f"Sem sólido IFC para {len(no_solid)} de {len(members)} barras lidas. "
+                "Os eixos dessas barras continuam disponíveis no DXF."
+            )
+            with st.expander("Barras sem sólido IFC"):
+                st.text("\n".join(f"{num} · {reason}" for num, reason in no_solid.items()))
     except Exception as e:
         st.error(f"Não foi possível abrir o modelo. {str(e)[:380]}")
         st.stop()
 else:
-    for field in ("rtd_key", "rtd_bars", "rtd_notes"):
+    for field in ("rtd_key", "rtd_bars", "rtd_notes", "rtd_omitted"):
         st.session_state.pop(field, None)
 with st.expander("Revit 2024", expanded=bool(members)):
     revit_downloads(members, title, model_key)
 if st.session_state.get("wireframe_export_key") != key:
     try:
         with st.spinner("Preparando o modelo 3D…"):
-            notes = list(rtd_notes)
+            notes = []
             downloads = {}
             if ext == ".rtd":
                 try:
-                    model = export_ifc(members, title, model_key)
+                    model = export_ifc(ifc_members, title, model_key) if ifc_members else None
                 except (ValueError, TypeError, RuntimeError) as e:
                     model = None
                     notes.append(
@@ -224,7 +244,7 @@ if st.session_state.get("wireframe_export_key") != key:
                 downloads["IFC4"] = model.to_string().encode("utf-8")
                 try:
                     model_2x3 = (
-                        export_ifc(members, title, model_key, "IFC2X3")
+                        export_ifc(ifc_members, title, model_key, "IFC2X3")
                         if ext == ".rtd"
                         else example("IFC2X3")
                     )
@@ -241,11 +261,14 @@ if st.session_state.get("wireframe_export_key") != key:
 html, downloads, notes, dxf_files, dxf_notes, excluded = st.session_state.result
 for msg in notes:
     st.warning(msg)
+if partial_ifc and downloads:
+    st.warning(f"IFC parcial com {len(ifc_members)} barras. Confira as omissões acima.")
 with st.container(horizontal=True):
     for schema, data_out in downloads.items():
-        filename = title + ("_IFC2x3.ifc" if schema == "IFC2x3" else ".ifc")
+        suffix = "_parcial" if partial_ifc else ""
+        filename = title + suffix + ("_IFC2x3.ifc" if schema == "IFC2x3" else ".ifc")
         st.download_button(
-            f"Baixar {schema}",
+            f"Baixar {schema}" + (" (parcial)" if partial_ifc else ""),
             data_out,
             filename,
             "application/octet-stream",

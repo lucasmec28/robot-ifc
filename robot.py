@@ -10,6 +10,8 @@ from dataclasses import dataclass
 import numpy as np
 import olefile
 
+from rtd_profiles import parametric_profile
+
 
 @dataclass
 class Member:
@@ -26,11 +28,18 @@ class Member:
     # Optional RV6 section dimensions (h, b, tw, tf in metres) and design label.
     section_dims: tuple = ()
     design_label: str = ""
+    ifc_profile: tuple = ()
 
 
-def at(seq, index):
+class InvalidReference(ValueError):
+    """A one-based RV6 reference with no corresponding row."""
+
+
+def at(seq, index, record):
     if not 1 <= index <= len(seq):
-        raise ValueError("O RTD contém uma referência fora dos registros disponíveis.")
+        raise InvalidReference(
+            f"{record} aponta para o índice {index}, com {len(seq)} registros disponíveis."
+        )
     return seq[index - 1]
 
 
@@ -61,6 +70,12 @@ class Records:
     def ids(self, name, fmt="i"):
         return [r[0] for r in self.values(name, fmt)]
 
+    def optional_values(self, name, fmt):
+        try:
+            return self.values(name, fmt)
+        except ValueError:
+            return []
+
     def texts(self, name):
         raw, _, _ = self.block(name + "NAM")
         result = []
@@ -75,22 +90,57 @@ class Records:
         return result
 
 
-def outline_parts(code):
+def outline_loops(code):
+    """Read one outside loop (S) and every explicit hole (H) in a section."""
     if code.count("(S(") != 1:
-        raise ValueError("Perfil composto, vazado ou sem contorno simples reconhecido.")
-    match = re.search(r"\(S\(((?:\([LA] [^()]*\))+)\)", code)
-    if not match:
+        raise ValueError("Perfil composto ou sem contorno externo reconhecido.")
+    loops = re.findall(r"\(([SH])\(((?:\([LA] [^()]*\))+)\)", code)
+    kinds = ["S"] + ["H"] * code.count("(H(")
+    if [kind for kind, _ in loops] != kinds:
         raise ValueError("Contorno de perfil não reconhecido.")
+    return [_loop_parts(raw) for _, raw in loops]
+
+
+def outline_parts(code):
+    loops = outline_loops(code)
+    if len(loops) > 1:
+        raise ValueError("Perfil vazado sem correspondência automática.")
+    return loops[0]
+
+
+def _loop_parts(loop):
     parts = []
-    for op, raw in re.findall(r"\(([LA]) ([^()]*)\)", match[1]):
+    points = []
+    for op, raw in re.findall(r"\(([LA]) ([^()]*)\)", loop):
         numbers = tuple(map(float, raw.split()))
         if len(numbers) != (2 if op == "L" else 5) or not all(
             map(math.isfinite, numbers)
         ):
             raise ValueError("Parâmetros de perfil inválidos.")
+        if op == "A":
+            x, y, radius, start, sweep = numbers
+            if radius < 0 or abs(sweep) > math.tau + 1e-6:
+                raise ValueError("Arco inválido no contorno.")
+            if radius >= 1e-9:
+                # Match the vertex tolerance used when writing IFC curves.
+                if min(2 * radius * abs(math.sin(sweep / d)) for d in (2, 4)) < 2e-8:
+                    raise ValueError("Arco degenerado no contorno.")
+                points.extend(
+                    (x + radius * math.cos(t), y + radius * math.sin(t))
+                    for t in (start, start + sweep / 2, start + sweep)
+                )
+            else:
+                points.append((x, y))
+        else:
+            points.append(numbers)
         parts.append((op, numbers))
     if len(parts) < 3:
         raise ValueError("Perfil sem contorno fechado reconhecido.")
+    x, y = points[0]
+    dx, dy = max(((u - x, v - y) for u, v in points), key=lambda p: math.hypot(*p))
+    if not any(abs(dx * (v - y) - dy * (u - x)) > 2e-8 * math.hypot(dx, dy)
+               for u, v in points):
+        raise ValueError("Contorno de perfil sem área.")
     return parts
 
 
@@ -128,7 +178,7 @@ def design_labels(records, labels, size):
         for key, selection in zip(keys, selections, strict=True):
             if key <= 0 or not selection[2]:
                 continue
-            label = at(labels, key)
+            label = at(labels, key, "Lnm")
             for slot in selected_elements(selection, dense, groups, sparse, 0):
                 if slot <= size:
                     result[slot] = label
@@ -139,17 +189,25 @@ def design_labels(records, labels, size):
     return result
 
 
-def parse_rtd(data):
+def parse_rtd(data, *, excluded=None):
+    """Return validated members and warnings, optionally recording every exclusion."""
+    if excluded is None:
+        excluded = {}
+    warnings = []
+    metadata = {}
+    recovered = set()
     with olefile.OleFileIO(io.BytesIO(data)) as doc:
         r, lib = Records(doc, "RV6STR"), Records(doc, "RV6STR.003")
         labels, links = lib.texts("Lnm"), lib.ids("LBREC")
-        sec_names, mat_names = r.ids("SBREC.LBL"), r.ids("MAREC.LBL")
+        sec_names = r.ids("SBREC.LBL")
+        mat_names = r.ids("MAREC.LBL") if doc.exists("RV6STR/MAREC.LBL") else []
         sec_info, lib_sections = r.values("SBREC", "4i"), lib.values("SBREC", "4i")
-        try:
-            dimensions = lib.values("SRDIM", "33d")
-        except ValueError:
-            dimensions = []
-        contours = lib.texts("SO")
+        # Shape IDs address the section catalogue. Its optional contour table
+        # may stop before the last shape, or be absent for parametric sections.
+        contours = lib.texts("SO") if doc.exists("RV6STR.003/SONAM") else []
+        dimensions = lib.optional_values("SRDIM", "33d")
+        flags = lib.optional_values("SBFLG", "3h")
+        mechanics = lib.optional_values("SBMEC", "16d")
         node_nums, coords = r.ids("NDNUM"), r.values("NDCOR", "3d")
         ends, sections = r.values("ELDAT", "2i"), r.ids("ELA01")
         gammas = r.ids("ELANG", "d") if doc.exists("RV6STR/ELANG") else []
@@ -170,8 +228,8 @@ def parse_rtd(data):
             return result
 
         supports, releases = assignments("SUREC"), assignments("RLREC")
-        definitions = lib.values("RLREC", "2i") if releases else []
-        masks = lib.ids("RLFLG", "H") if releases else []
+        definitions = lib.optional_values("RLREC", "2i") if releases else []
+        masks = lib.optional_values("RLFLG", "H") if releases else []
         selections = r.values("OFDAT/OEATR", "4i")
         # RV6 omits unused bitmap tables. Read each format once, on the first
         # active bar that references it. Inactive slots may contain stale modes.
@@ -184,38 +242,36 @@ def parse_rtd(data):
             numbers,
             r.ids("OFDAT/OBNUM.RUI"),
             r.ids("OFDAT/OBTYP", "h"),
-            r.ids("OFDAT/OBA06"),
             strict=True,
         )
-        for slot, (num, active, kind, idx) in enumerate(objects, start=1):
-            if not num or not active:
-                continue
-            if kind != 7:
-                omitted[kind] += 1
-                continue
-            if num in found:
-                raise ValueError(f"Numeração de barra repetida: {num}")
-            found.add(num)
-            ni = at(ends, idx)
-            pts = tuple(at(coords, n) for n in ni)
-            ids = tuple(at(node_nums, n) for n in ni)
+        parents = r.ids("OFDAT/OBA06")
+
+        def read_member(slot, num):
+            nonlocal dense, bins, masks_by_bin
+            idx = at(parents, slot, "OBA06")
+            # A type-7 object can exist without an analytical element. Zero
+            # means no parent, never the last ELDAT row or the visible number.
+            if idx == 0 and (slot > len(selections) or selections[slot - 1] == (0, 0, 0, 0)):
+                raise InvalidReference("Sem elemento associado (OBA06 = 0 e OEATR vazio).")
+            selection = at(selections, slot, "OEATR")
+            ni = at(ends, idx, "ELDAT")
+            pts = tuple(at(coords, n, "NDCOR") for n in ni)
+            ids = tuple(at(node_nums, n, "NDNUM") for n in ni)
             # RV6 can omit trailing angle records. Never shift a stored angle
             # to another member or replace an invalid numeric value.
             if idx > len(gammas):
                 gamma = 0.0
-                default_angles.append(num)
             else:
-                gamma = at(gammas, idx)
+                gamma = at(gammas, idx, "ELANG")
             if (
                 not all(math.isfinite(t) for p in pts for t in p)
                 or not math.isfinite(gamma)
                 or math.dist(*pts) < 1e-8
             ):
                 raise ValueError(f"Geometria inválida na barra {num}.")
-            si = at(sections, idx)
+            si = at(sections, idx, "ELA01")
             # The parent member may include intermediate analytical subdivisions.
             # A curved or multi-section axis cannot be represented by one prism.
-            selection = at(selections, slot)
             if selection[0] == 2 and dense is None:
                 dense = r.ids("OFDAT/OEREC")
             elif selection[0] == 4 and bins is None:
@@ -226,68 +282,116 @@ def parse_rtd(data):
             valid_parent = False
             for fe in selected_elements(selection, dense, bins, masks_by_bin, num):
                 valid_parent |= fe == idx
-                if at(sections, fe) != si:
+                if at(sections, fe, "ELA01") != si:
                     raise ValueError(
                         f"Seção variável na barra {num}. Exporte esta estrutura em IFC na origem."
                     )
-                for ni_fe in at(ends, fe):
-                    delta = np.asarray(at(coords, ni_fe)) - a
+                for ni_fe in at(ends, fe, "ELDAT"):
+                    delta = np.asarray(at(coords, ni_fe, "NDCOR")) - a
                     distance = np.linalg.norm(
                         delta - np.clip(delta @ vec / (vec @ vec), 0, 1) * vec
                     )
-                    if distance > 1e-5:
+                    if not math.isfinite(distance) or distance > 1e-5:
                         raise ValueError(f"Eixo curvo ou poligonal na barra {num}.")
             if not valid_parent:
                 raise ValueError(f"Elemento principal não confirmado na barra {num}.")
-            label = at(sec_names, si)
-            shape_id, _, dim_id, _ = at(lib_sections, at(links, label))
-            shape = at(contours, shape_id)
-            dims = ()
-            if 1 <= dim_id <= len(dimensions):
-                candidate = at(dimensions, dim_id)[14:18]
-                if all(math.isfinite(d) and d > 0 for d in candidate):
-                    dims = candidate
-            mat = at(sec_info, si)[3]
-            material = at(labels, at(mat_names, mat)) if mat > 0 else ""
-            support = tuple(
-                at(labels, supports[n]) if n in supports else "" for n in ni
+            label = at(sec_names, si, "SBREC.LBL")
+            section = at(labels, label, "Lnm (seção)")
+            shape_id, _, dim_id, _ = at(
+                lib_sections, at(links, label, "LBREC"), "SBREC da biblioteca"
             )
-            release, freedoms = "", ("", "")
+            dims, params = (), ()
+            dim = dimensions[dim_id - 1] if 1 <= dim_id <= len(dimensions) else ()
+            if dim and all(math.isfinite(d) and d > 0 for d in dim[14:18]):
+                dims = dim[14:18]
+            shape = contours[shape_id - 1] if 1 <= shape_id <= len(contours) else ""
+            if not shape and 1 <= shape_id <= min(len(flags), len(mechanics)):
+                params = parametric_profile(flags[shape_id - 1], mechanics[shape_id - 1], dim) or ()
+                if params:
+                    recovered.add(section)
+                    if params[0] == "IfcIShapeProfileDef":
+                        b, h, tw, tf = params[1]
+                        dims = h, b, tw, tf
+
+            # A stale annotation does not invalidate a checked axis or section.
+            material, release, freedoms = "", "", ("", "")
+            try:
+                mat = at(sec_info, si, "SBREC")[3]
+                if mat > 0:
+                    material = at(labels, at(mat_names, mat, "MAREC.LBL"), "Lnm (material)")
+            except InvalidReference as exc:
+                metadata.setdefault("material", []).append((num, str(exc)))
+            support = []
+            for n in ni:
+                try:
+                    support.append(at(labels, supports[n], "Lnm (apoio)") if n in supports else "")
+                except InvalidReference as exc:
+                    metadata.setdefault("apoio", []).append((num, str(exc)))
+                    support.append("")
             if idx in releases:
                 key = releases[idx]
-                release = at(labels, key)
-                mi = at(definitions, at(links, key))[1]
-                if mi > 0:
-                    mask = at(masks, mi)
-                    freedoms = tuple(
-                        ", ".join(
-                            name
-                            for bit, name in enumerate(
-                                ("UX", "UY", "UZ", "RX", "RY", "RZ")
+                try:
+                    release = at(labels, key, "Lnm (liberação)")
+                    mi = at(definitions, at(links, key, "LBREC"), "RLREC")[1]
+                    if mi > 0:
+                        (mask,) = at(masks, mi, "RLFLG")
+                        freedoms = tuple(
+                            ", ".join(
+                                name
+                                for bit, name in enumerate(("UX", "UY", "UZ", "RX", "RY", "RZ"))
+                                if mask & (1 << (end * 6 + bit))
                             )
-                            if mask & (1 << (end * 6 + bit))
+                            for end in (0, 1)
                         )
-                        for end in (0, 1)
-                    )
-            members.append(
-                Member(
-                    num,
-                    ids,
-                    pts,
-                    at(labels, label),
-                    material,
-                    shape,
-                    gamma,
-                    support,
-                    release,
-                    freedoms,
-                    section_dims=dims,
-                    design_label=design.get(slot, ""),
-                )
+                except InvalidReference as exc:
+                    metadata.setdefault("liberação", []).append((num, str(exc)))
+            if idx > len(gammas):
+                default_angles.append(num)
+            return Member(
+                num, ids, pts, section, material, shape, gamma, tuple(support),
+                release, freedoms, section_dims=dims,
+                design_label=design.get(slot, ""), ifc_profile=params,
+            )
+
+        for slot, (num, active, kind) in enumerate(objects, start=1):
+            if not num or not active:
+                continue
+            if kind != 7:
+                omitted[kind] += 1
+                continue
+            if num in found:
+                raise ValueError(f"Numeração de barra repetida: {num}")
+            found.add(num)
+            try:
+                members.append(read_member(slot, num))
+            except InvalidReference as exc:
+                excluded[num] = str(exc)
+
+        if excluded:
+            first = next(iter(excluded))
+            detail = f"Barra {first} — {excluded[first]}"
+            if not members:
+                raise ValueError("Nenhuma barra com referências válidas. " + detail)
+            listed = ", ".join(map(str, list(excluded)[:20]))
+            if len(excluded) > 20:
+                listed += ", …"
+            warnings.append(
+                f"Conversão parcial. {len(members)} de {len(found)} barras lidas. "
+                f"Barras omitidas ({len(excluded)}): {listed}. {detail}"
             )
         if not members:
             raise ValueError("O RTD não contém barras RV6 compatíveis.")
-        warnings = []
+        for field, problems in metadata.items():
+            first, reason = problems[0]
+            warnings.append(
+                f"Dados incompletos de {field}. Barras afetadas: {len({n for n, _ in problems})}. "
+                f"Barra {first} — {reason} Confira no Robot."
+            )
+        if recovered:
+            warnings.append(
+                "Perfis sem contorno reconstruídos pelas dimensões e pela área do RTD: "
+                + ", ".join(sorted(recovered))
+            )
         if default_angles:
             if len(default_angles) == 1:
                 affected = f"na barra {default_angles[0]}"

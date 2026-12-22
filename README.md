@@ -60,6 +60,10 @@ A leitura direta de RTD é experimental. A versão inicial foi conferida em um m
 
 O leitor identifica como cada barra está armazenada e consulta apenas as tabelas usadas pelo modelo. Se faltar o ângulo gama de uma barra, o app adota 0° e informa o número da barra para conferência. Verifique a orientação desses perfis no Robot antes de utilizar o modelo convertido.
 
+Um objeto do tipo barra pode existir no RTD sem elemento associado (`OBA06` igual a zero e seleção `OEATR` vazia). Quando faltar uma referência essencial, o app lista o número e o motivo da omissão, preserva os índices das demais barras e interrompe a leitura se nenhuma barra válida restar. Referências inválidas de material, apoio ou liberação geram avisos e deixam apenas o dado afetado em branco.
+
+O IFC conserva os vazios internos indicados nos contornos RV6. Se o contorno estiver ausente, o leitor só reconstrói seções paramétricas conhecidas quando o tipo, as dimensões, o centro e a área forem compatíveis. Eixos válidos de barras sem perfil confirmado continuam disponíveis no DXF. Confira as listas de omissões antes de usar um IFC marcado como **parcial**. O nome do arquivo também recebe o sufixo `_parcial`.
+
 O IFC de saída é um modelo geométrico de coordenação, em metros. O escopo do exportador cobre eixos retos, seções constantes e posicionamento pelos eixos nodais. Excentricidades, painéis, ligações detalhadas, cargas, combinações e resultados de análise ficam fora desse escopo. Confira o posicionamento quando o modelo usar offsets ou pontos de inserção especiais.
 
 A leitura de IFC usa IfcOpenShell para gerar as malhas dos elementos físicos. Os dados disponíveis dependem do autor do arquivo. Eixos retos explícitos habilitam os encaixes por extremidade e ponto médio. Identificadores de nós e símbolos de apoio e liberação são lidos das propriedades Robot gravadas por este conversor. Elementos com representação que não possam ser tessalados são informados na interface.

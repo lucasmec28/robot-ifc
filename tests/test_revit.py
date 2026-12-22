@@ -150,12 +150,95 @@ class ReaderTest(unittest.TestCase):
         return basic, files
 
     @staticmethod
-    def parse(records):
+    def parse(records, **kwargs):
         with patch("robot.olefile.OleFileIO") as reader:
             doc = reader.return_value.__enter__.return_value
             doc.exists.side_effect = records.__contains__
             doc.openstream.side_effect = lambda key: io.BytesIO(records[key])
-            return parse_rtd(b"")
+            return parse_rtd(b"", **kwargs)
+
+    @staticmethod
+    def rewrite(records, key, fmt, *rows):
+        layout = struct.Struct("<" + fmt)
+        header = struct.pack("<HHII", 50, layout.size, 32, len(rows)) + bytes(20)
+        records["RV6STR/" + key] = header + b"".join(layout.pack(*row) for row in rows)
+
+    def test_object_without_element_does_not_shift_following_bar(self):
+        records, _ = self.streams((2, 4), (0.1, 0.8))
+        self.rewrite(records, "OFDAT/OBA06", "i", (0,), (2,))
+        self.rewrite(records, "OFDAT/OEATR", "4i", (0, 0, 0, 0), (4, 1, 1, 2))
+        excluded = {}
+        (bar,), notes = self.parse(records, excluded=excluded)
+        self.assertEqual((bar.number, bar.nodes, bar.gamma), (26, (80, 81), 0.8))
+        self.assertEqual(list(excluded), [25])
+        self.assertIn("OBA06 = 0", excluded[25])
+        self.assertIn("parcial", notes[0])
+        self.assertIn("25", notes[0])
+
+    def test_invalid_geometry_references_never_reuse_another_record(self):
+        for key, fmt, rows, reason in (
+            ("OFDAT/OBA06", "i", [(1,), (3,)], "ELDAT"),
+            ("ELDAT", "2i", [(1, 2), (2, 0)], "NDCOR"),
+            ("ELA01", "i", [(1,), (0,)], "SBREC.LBL"),
+            ("OFDAT/OEREC", "i", [(-2,), (-7,)], "ELA01"),
+            ("OFDAT/OEATR", "4i", [(2, 1, 1, 1)], "OEATR"),
+        ):
+            with self.subTest(key=key):
+                records, _ = self.streams((2, 2), (0.3,))
+                self.rewrite(records, key, fmt, *rows)
+                (bar,), notes = self.parse(records)
+                self.assertEqual((bar.number, bar.nodes), (25, (31, 80)))
+                self.assertEqual(len(notes), 1)
+                self.assertIn("26", notes[0])
+                self.assertIn(reason, notes[0])
+
+    def test_no_valid_bar_reports_the_actual_reference(self):
+        records, _ = self.streams()
+        self.rewrite(records, "OFDAT/OBA06", "i", (9,))
+        with self.assertRaisesRegex(ValueError, r"Barra 25.*ELDAT.*9"):
+            self.parse(records)
+
+    def test_missing_metadata_keeps_axis_and_reports_only_bad_fields(self):
+        records, _ = self.streams()
+        self.rewrite(records, "MAREC.LBL", "i", (9,))
+        for name in ("SUREC", "RLREC"):
+            self.rewrite(records, name, "2i", (1, 0))
+            self.rewrite(records, name + ".RUI", "i", (1,))
+            self.rewrite(records, name + ".LBL", "i", (9,))
+        (bar,), notes = self.parse(records)
+        self.assertEqual((bar.material, bar.supports, bar.release), ("", ("", ""), ""))
+        self.assertEqual((bar.section, bar.nodes), ("ANGLE A", (31, 80)))
+        for field in ("material", "apoio", "liberação"):
+            self.assertTrue(any(field in note and "25" in note for note in notes))
+
+    def test_missing_contour_preserves_axis_and_never_uses_a_neighbour(self):
+        records, _ = self.streams()
+        lib = "RV6STR.003/"
+        for shape_id in (0, 2):
+            with self.subTest(shape_id=shape_id):
+                records[lib + "SBREC"] = records[lib + "SBREC"][:32] + struct.pack(
+                    "<4i", shape_id, 0, 1, 1
+                )
+                (bar,), _ = self.parse(records)
+                self.assertEqual(bar.nodes, (31, 80))
+                self.assertEqual((bar.outline, bar.ifc_profile), ("", ()))
+
+    def test_no_contour_table_uses_verified_dimensions_only(self):
+        records, _ = self.streams()
+        lib = "RV6STR.003/"
+        del records[lib + "SONAM"], records[lib + "SOATR"]
+        dims = [0.] * 33
+        dims[1], dims[7:11], dims[14:16] = 0.02, [.05, .05, .1, .1], [.2, .1]
+        mec = [0.] * 16
+        mec[0], mec[6:12] = 0.02, [.1, .2, .05, .1, .05, .1]
+        for name, fmt, data in (
+            ("SRDIM", "33d", dims), ("SBMEC", "16d", mec), ("SBFLG", "3h", [0, 5, 92]),
+        ):
+            row = struct.pack("<" + fmt, *data)
+            records[lib + name] = struct.pack("<HHII", 50, len(row), 12, 1) + row
+        (bar,), notes = self.parse(records)
+        self.assertEqual(bar.ifc_profile, ("IfcRectangleProfileDef", (0.1, 0.2)))
+        self.assertIn("reconstruídos", notes[0])
 
     def test_dense_only_and_mixed_selections_with_short_angles(self):
         for modes in ((2, 2), (2, 4), (4, 2)):
@@ -189,6 +272,8 @@ class ReaderTest(unittest.TestCase):
         basic, enriched = self.streams()
         incompatible = dict(enriched)
         incompatible["RV6STR.003/SRDIM"] = bytes(4)
+        incompatible["RV6STR.003/SBMEC"] = bytes(4)
+        incompatible["RV6STR.003/SBFLG"] = bytes(4)
         incompatible["RV6STR/RdmObATR"] = bytes(4)
         for records, role in ((basic, "beam"), (enriched, "brace"), (incompatible, "beam")):
             with self.subTest(role=role):
