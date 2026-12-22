@@ -6,11 +6,12 @@ import re
 import struct
 from collections import Counter
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 import olefile
 
-from rtd_profiles import parametric_profile
+from rtd_profiles import DRAWING_TYPES, SectionDrawing, drawing_profile, parametric_profile
 
 
 @dataclass
@@ -20,7 +21,7 @@ class Member:
     ends: tuple
     section: str
     material: str
-    outline: str
+    outline: str | SectionDrawing
     gamma: float = 0.0
     supports: tuple = ("", "")
     release: str = ""
@@ -29,6 +30,7 @@ class Member:
     section_dims: tuple = ()
     design_label: str = ""
     ifc_profile: tuple = ()
+    profile_error: str = ""
 
 
 class InvalidReference(ValueError):
@@ -92,6 +94,10 @@ class Records:
 
 def outline_loops(code):
     """Read one outside loop (S) and every explicit hole (H) in a section."""
+    if isinstance(code, SectionDrawing):
+        if len(code.loops) != 1:
+            raise ValueError("Perfil composto sem correspondência automática.")
+        return code.loops
     if code.count("(S(") != 1:
         raise ValueError("Perfil composto ou sem contorno externo reconhecido.")
     loops = re.findall(r"\(([SH])\(((?:\([LA] [^()]*\))+)\)", code)
@@ -196,6 +202,8 @@ def parse_rtd(data, *, excluded=None):
     warnings = []
     metadata = {}
     recovered = set()
+    drawn = Counter()
+    area_differences = {}
     with olefile.OleFileIO(io.BytesIO(data)) as doc:
         r, lib = Records(doc, "RV6STR"), Records(doc, "RV6STR.003")
         labels, links = lib.texts("Lnm"), lib.ids("LBREC")
@@ -204,7 +212,8 @@ def parse_rtd(data, *, excluded=None):
         sec_info, lib_sections = r.values("SBREC", "4i"), lib.values("SBREC", "4i")
         # Shape IDs address the section catalogue. Its optional contour table
         # may stop before the last shape, or be absent for parametric sections.
-        contours = lib.texts("SO") if doc.exists("RV6STR.003/SONAM") else []
+        has_text = all(doc.exists("RV6STR.003/" + key) for key in ("SOATR", "SONAM"))
+        contours = lib.texts("SO") if has_text else []
         dimensions = lib.optional_values("SRDIM", "33d")
         flags = lib.optional_values("SBFLG", "3h")
         mechanics = lib.optional_values("SBMEC", "16d")
@@ -212,6 +221,37 @@ def parse_rtd(data, *, excluded=None):
         ends, sections = r.values("ELDAT", "2i"), r.ids("ELA01")
         gammas = r.ids("ELANG", "d") if doc.exists("RV6STR/ELANG") else []
         default_angles = []
+
+        @lru_cache(maxsize=1)
+        def drawings():
+            return (
+                lib.values("SHRC1", "iHH"),
+                lib.values("SHDIM", "2id"),
+                lib.values("SHRC2", "2di"),
+                lib.ids("SBANG", "d"),
+            )
+
+        @lru_cache(maxsize=512)
+        def read_drawing(shape_id, dim_id):
+            # SHRC1 indexes SHDIM independently of both SO and SRDIM.
+            try:
+                refs, sizes, points, angles = drawings()
+                drawing, count, extra = at(refs, shape_id, "SHRC1")
+                start, size, scale = at(sizes, drawing, "SHDIM")
+                if (count != 1 or extra or start < 1 or size < 1
+                        or start - 1 + size > len(points)):
+                    raise ValueError("Referência de desenho SH inválida.")
+                angle = at(angles, shape_id, "SBANG")
+                if not math.isfinite(angle):
+                    raise ValueError("Ângulo da seção inválido.")
+                rows = points[start - 1 : start - 1 + size]
+                kind = at(flags, shape_id, "SBFLG")[2]
+                dim = at(dimensions, dim_id, "SRDIM")
+                return drawing_profile(rows, scale, kind, dim), angle, ""
+            except ValueError as exc:
+                # Keep this member's axis for the wireframe and report why
+                # its solid could not be verified, without shifting indices.
+                return "", 0.0, str(exc)
 
         def assignments(record):
             if not doc.exists("RV6STR/" + record):
@@ -304,7 +344,8 @@ def parse_rtd(data, *, excluded=None):
             dim = dimensions[dim_id - 1] if 1 <= dim_id <= len(dimensions) else ()
             if dim and all(math.isfinite(d) and d > 0 for d in dim[14:18]):
                 dims = dim[14:18]
-            shape = contours[shape_id - 1] if 1 <= shape_id <= len(contours) else ""
+            shape = contours[shape_id - 1].strip() if 1 <= shape_id <= len(contours) else ""
+            profile_error = ""
             if not shape and 1 <= shape_id <= min(len(flags), len(mechanics)):
                 params = parametric_profile(flags[shape_id - 1], mechanics[shape_id - 1], dim) or ()
                 if params:
@@ -312,6 +353,16 @@ def parse_rtd(data, *, excluded=None):
                     if params[0] == "IfcIShapeProfileDef":
                         b, h, tw, tf = params[1]
                         dims = h, b, tw, tf
+            if (not shape and not params and 1 <= shape_id <= len(flags)
+                    and flags[shape_id - 1] in DRAWING_TYPES):
+                shape, section_angle, profile_error = read_drawing(shape_id, dim_id)
+                if shape:
+                    drawn[section] += 1
+                    gamma += section_angle
+                    if math.isfinite(dim[1]) and dim[1] > 0:
+                        difference = shape.area / dim[1] - 1
+                        if abs(difference) > 0.01:
+                            area_differences[section] = difference
 
             # A stale annotation does not invalidate a checked axis or section.
             material, release, freedoms = "", "", ("", "")
@@ -351,6 +402,7 @@ def parse_rtd(data, *, excluded=None):
                 num, ids, pts, section, material, shape, gamma, tuple(support),
                 release, freedoms, section_dims=dims,
                 design_label=design.get(slot, ""), ifc_profile=params,
+                profile_error=profile_error,
             )
 
         for slot, (num, active, kind) in enumerate(objects, start=1):
@@ -391,6 +443,22 @@ def parse_rtd(data, *, excluded=None):
             warnings.append(
                 "Perfis sem contorno reconstruídos pelas dimensões e pela área do RTD: "
                 + ", ".join(sorted(recovered))
+            )
+        if drawn:
+            count = sum(drawn.values())
+            warnings.append(
+                f"O app usou desenhos internos do RTD em {count} "
+                f"{'barra' if count == 1 else 'barras'} de {len(drawn)} "
+                f"{'seção' if len(drawn) == 1 else 'seções'}. "
+                "Confira os perfis e a orientação no Robot."
+            )
+        for name, difference in area_differences.items():
+            percent = f"{abs(difference):.2%}".replace(".", ",")
+            direction = "menor" if difference < 0 else "maior"
+            warnings.append(
+                f"{name} ({drawn[name]} {'barra' if drawn[name] == 1 else 'barras'}) · "
+                f"A área do desenho é {percent} {direction} que a área de catálogo do RTD. "
+                "Confira antes de quantificar."
             )
         if default_angles:
             if len(default_angles) == 1:

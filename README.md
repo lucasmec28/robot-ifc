@@ -64,6 +64,10 @@ Um objeto do tipo barra pode existir no RTD sem elemento associado (`OBA06` igua
 
 O IFC conserva os vazios internos indicados nos contornos RV6. Se o contorno estiver ausente, o leitor só reconstrói seções paramétricas conhecidas quando o tipo, as dimensões, o centro e a área forem compatíveis. Eixos válidos de barras sem perfil confirmado continuam disponíveis no DXF. Confira as listas de omissões antes de usar um IFC marcado como **parcial**. O nome do arquivo também recebe o sufixo `_parcial`.
 
+Quando o contorno textual (SO) está ausente ou vazio, o leitor procura o desenho da seção no próprio RTD (SHRC1, SHDIM e SHRC2). Reconhece desenhos de perfis I de mesas paralelas, cantoneiras simples e duplas e canais de abas inclinadas sem raios. Confere as dimensões, reconstrói os arredondamentos compatíveis e soma a rotação da seção à da barra. No IFC, as duas cantoneiras formam um único membro com perfil composto. Desenhos incompatíveis aparecem na lista de barras sem sólido IFC.
+
+O app avisa quando a área do desenho difere em mais de 1% da área de catálogo registrada no RTD. Essa comparação serve para revisão geométrica. Confira os dados de catálogo antes de calcular quantidades. O complemento do Revit pede revisão para perfis sem correspondência automática.
+
 O IFC de saída é um modelo geométrico de coordenação, em metros. O escopo do exportador cobre eixos retos, seções constantes e posicionamento pelos eixos nodais. Excentricidades, painéis, ligações detalhadas, cargas, combinações e resultados de análise ficam fora desse escopo. Confira o posicionamento quando o modelo usar offsets ou pontos de inserção especiais.
 
 A leitura de IFC usa IfcOpenShell para gerar as malhas dos elementos físicos. Os dados disponíveis dependem do autor do arquivo. Eixos retos explícitos habilitam os encaixes por extremidade e ponto médio. Identificadores de nós e símbolos de apoio e liberação são lidos das propriedades Robot gravadas por este conversor. Elementos com representação que não possam ser tessalados são informados na interface.

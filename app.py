@@ -111,7 +111,11 @@ upload_limit_mb = st.get_option("server.maxUploadSize")
 upload = st.file_uploader(
     "Abrir modelo RTD ou IFC",
     type=["rtd", "ifc"],
-    help=f"Até {upload_limit_mb} MB. Sem arquivo, o visualizador mostra um pórtico de demonstração.",
+    help=(
+        f"Até {upload_limit_mb} MB. Para barras RV6 sem contorno textual, "
+        "o app procura o desenho do perfil no próprio RTD. "
+        "Sem arquivo, o visualizador mostra um pórtico de demonstração."
+    ),
 )
 # Match the decimal MB shown by the Streamlit file uploader.
 if upload is not None and upload.size > upload_limit_mb * 1_000_000:
@@ -137,12 +141,13 @@ members, ifc_members = [], []
 partial_ifc = False
 if ext == ".rtd":
     try:
-        if st.session_state.get("rtd_key") != model_key or "rtd_omitted" not in st.session_state:
+        reader_key = ("rv6-sh", model_key)
+        if st.session_state.get("rtd_key") != reader_key:
             omitted = {}
             bars, messages = parse_rtd(data, excluded=omitted)
             st.session_state.pop("wireframe_export_key", None)
             st.session_state.update(
-                rtd_key=model_key, rtd_bars=bars, rtd_notes=messages, rtd_omitted=omitted
+                rtd_key=reader_key, rtd_bars=bars, rtd_notes=messages, rtd_omitted=omitted
             )
         members = st.session_state.rtd_bars
         for msg in st.session_state.rtd_notes:

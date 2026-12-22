@@ -7,7 +7,9 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from revit import export_revit, member_role, section_geometry
+from exchange import split_ifc_members
 from robot import Member, parse_rtd
+from rtd_profiles import SectionDrawing
 
 
 ANGLE = "(S((L 0 0)(L .075 0)(L .075 .008)(L .008 .008)(L .008 .075)(L 0 .075)))"
@@ -93,7 +95,7 @@ class ReaderTest(unittest.TestCase):
     """Synthetic RV6 records. These test optional streams, not specific releases."""
 
     @staticmethod
-    def streams(modes=(4,), angles=(0.0,)):
+    def streams(modes=(4,), angles=(0.0,), drawing=False):
         files = {}
 
         def block(name, fmt, *rows):
@@ -146,6 +148,20 @@ class ReaderTest(unittest.TestCase):
         block(r + "RdmObREC", "i", (-2,))
         dims = [0.] * 33
         dims[14:18] = [.075, .075, .008, .008]
+        if drawing:
+            # SO ends at row 1. SH row 2 points back at drawing 1, whose
+            # coordinates start at row 2 of SHRC2. The offsets are independent.
+            block(lib + "SBREC", "4i", (2, 0, 1, 1))
+            block(lib + "SHRC1", "iHH", (0, 0, 0), (1, 1, 0))
+            block(lib + "SHDIM", "2id", (2, 10, .1))
+            points = [(30, 30), (105, 30), (105, 38), (105, 38), (38, 38),
+                      (38, 38), (38, 105), (38, 105), (30, 105), (30, 30)]
+            block(lib + "SHRC2", "2d2i", (0., 0., 0, 0),
+                  *((x, y, ord("T" if i else "D"), 0) for i, (x, y) in enumerate(points)))
+            block(lib + "SBFLG", "3H", (0, 0, 0), (0, 0, 1))
+            block(lib + "SBANG", "d", (0,), (math.pi / 4,))
+            dims[1] = .001136
+            dims[7:11] = [.055, .020, .055, .020]
         block(lib + "SRDIM", "33d", dims)
         return basic, files
 
@@ -250,6 +266,47 @@ class ReaderTest(unittest.TestCase):
                 self.assertEqual([m.nodes for m in members], [(31, 80), (80, 81)])
                 self.assertEqual(len(warnings), 1)
                 self.assertIn("barra 26", warnings[0])
+
+    def test_short_empty_or_absent_text_table_uses_linked_drawing(self):
+        lib = "RV6STR.003/"
+        for variant in ("short", "absent", "empty"):
+            with self.subTest(variant=variant):
+                _, records = self.streams((2, 4), (.2, .3), drawing=True)
+                if variant == "absent":
+                    del records[lib + "SOATR"], records[lib + "SONAM"]
+                elif variant == "empty":
+                    rows = bytearray(records[lib + "SOATR"])
+                    struct.pack_into("<I", rows, 8, 2)
+                    records[lib + "SOATR"] = rows + bytes(16)
+                (a, b), warnings = self.parse(records)
+                self.assertIsInstance(a.outline, SectionDrawing)
+                self.assertIs(a.outline, b.outline)
+                self.assertAlmostEqual(a.gamma, .2 + math.pi / 4)
+                self.assertAlmostEqual(b.gamma, .3 + math.pi / 4)
+                self.assertAlmostEqual(a.outline.area, .001136)
+                self.assertEqual(section_geometry(a.section, a.outline, a.section_dims)[0], "L")
+                self.assertEqual(len(warnings), 1)
+                self.assertIn("2 barras", warnings[0])
+
+    def test_bad_drawing_does_not_reuse_another_profile(self):
+        for table, offset, fmt, value in (
+            ("SHRC1", 8, "i", 0), ("SHDIM", 0, "i", 3),
+            ("SHDIM", 8, "d", .2), ("SHRC2", 24, "d", math.nan),
+            ("SHRC2", 24 * 10, "d", 31.), ("SBFLG", 10, "H", 31),
+            ("SBANG", 8, "d", math.inf),
+            ("SRDIM", 64, "d", .01),
+        ):
+            with self.subTest(table=table, offset=offset):
+                _, records = self.streams(drawing=True)
+                key = "RV6STR.003/" + table
+                data = bytearray(records[key])
+                struct.pack_into("<" + fmt, data, 32 + offset, value)
+                records[key] = data
+                (bar,), _ = self.parse(records)
+                self.assertEqual(bar.nodes, (31, 80))
+                supported, excluded = split_ifc_members([bar])
+                self.assertFalse(supported)
+                self.assertIn("ANGLE A", excluded[25])
 
     def test_missing_angles_warn_but_invalid_angles_still_fail(self):
         records, _ = self.streams((2,), None)

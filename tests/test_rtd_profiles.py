@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from rtd_profiles import parametric_profile
+from rtd_profiles import drawing_profile, parametric_profile
 
 
 def records(width, depth, area, parameters):
@@ -12,6 +12,34 @@ def records(width, depth, area, parameters):
     dimensions[7:11] = x, x, y, y
     dimensions[14:18] = parameters
     return mechanics, dimensions
+
+
+class SectionDrawingTest(unittest.TestCase):
+    def test_parallel_flange_i_preserves_four_root_radii(self):
+        xy = [(-30, -50), (30, -50), (30, -44), (6, -44), (2, -40),
+              (2, 40), (6, 44), (30, 44), (30, 50), (-30, 50), (-30, 44),
+              (-6, 44), (-2, 40), (-2, -40), (-6, -44), (-30, -44), (-30, -50)]
+        rows = [(50 + x, 50 + y, ord("T" if i else "D")) for i, (x, y) in enumerate(xy)]
+        _, dims = records(.06, .10, .0011, (.10, .06, .004, .006))
+        dims[18] = .004
+        profile = drawing_profile(rows, .10, 20, dims)
+        arcs = [values for op, values in profile.loops[0] if op == "A"]
+        self.assertEqual(len(arcs), 4)
+        self.assertTrue(all(arc[-1] == -math.pi / 2 for arc in arcs))
+        self.assertAlmostEqual(profile.area, .001072 + (4 - math.pi) * .004**2)
+        dims[18] = .003
+        with self.assertRaisesRegex(ValueError, "tangentes"):
+            drawing_profile(rows, .10, 20, dims)
+
+    def test_channel_keeps_sloped_flange_and_offset(self):
+        xy = [(-10, -50), (30, -50), (30, -46), (30, -46), (-6, -44), (-6, -44),
+              (-6, 44), (-6, 44), (30, 46), (30, 46), (30, 50), (-10, 50), (-10, -50)]
+        rows = [(50 + x, 50 + y, ord("T" if i else "D")) for i, (x, y) in enumerate(xy)]
+        _, dims = records(.04, .10, .00076, (.10, .04, .004, .005))
+        dims[7:9] = .03, .01
+        profile = drawing_profile(rows, .1, 38, dims)
+        self.assertEqual(len(profile.loops[0]), 8)
+        self.assertAlmostEqual(profile.area, .00076)
 
 
 class ParametricProfileTest(unittest.TestCase):

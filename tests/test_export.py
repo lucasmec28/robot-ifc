@@ -7,10 +7,36 @@ from ifcopenshell.util import shape
 
 from exchange import export_ifc, split_ifc_members
 from robot import Member
+from rtd_profiles import drawing_profile
 from scene import extract, material_profile, read_ifc
 
 
 class ExportTest(unittest.TestCase):
+    def test_double_angle_keeps_two_solids_on_one_axis(self):
+        points = [(5, 20), (45, 20), (45, 17), (43, 15), (14, 15),
+                  (10, 11), (10, -18), (8, -20), (5, -20), (5, 20)]
+        rows = [(50 + sign * x, 50 + y, ord("T" if i else "D"))
+                for sign in (-1, 1) for i, (x, y) in enumerate(points)]
+        dims = [0.] * 33
+        dims[7:11] = [.045, .045, .020, .020]
+        dims[14:20] = [.04, .09, .005, .005, .004, .002]
+        drawing = drawing_profile(rows, .1, 6, dims)
+        expected = 2 * (.005 * .075 + (1 - math.pi / 4) * (.004**2 - 2 * .002**2))
+        self.assertAlmostEqual(drawing.area, expected)
+        member = Member(7, (1, 2), ((0, 0, 0), (1, 0, 0)), "2L", "Steel", drawing)
+        for schema in ("IFC4", "IFC2X3"):
+            with self.subTest(schema=schema):
+                f = export_ifc([member], "Teste", "teste", schema)
+                model = read_ifc(f.to_string().encode())
+                (bar,) = model.by_type("IfcMember")
+                (profile,) = model.by_type("IfcCompositeProfileDef")
+                self.assertEqual(len(profile.Profiles), 2)
+                geometry = ifcopenshell.geom.create_shape(ifcopenshell.geom.settings(), bar)
+                self.assertAlmostEqual(shape.get_volume(geometry.geometry), expected, delta=1e-6)
+                self.assertEqual(material_profile(bar), ("2L", "Steel"))
+        with self.assertRaisesRegex(ValueError, "separação"):
+            drawing_profile(rows[:10] * 2, .1, 6, dims)
+
     def test_hollow_section_does_not_turn_into_a_solid_rod(self):
         def ring(r):
             return f"(A 0 0 {r} 0 -3.141593)(A 0 0 {r} 3.141593 -3.141593)(L {r} 0)"

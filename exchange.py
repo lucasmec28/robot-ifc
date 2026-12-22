@@ -10,6 +10,7 @@ import ifcopenshell as ifc
 import numpy as np
 
 from robot import outline_loops
+from rtd_profiles import SectionDrawing
 
 
 EXPORT_SCHEMAS = ("IFC4", "IFC2X3")
@@ -30,7 +31,10 @@ def split_ifc_members(members):
         return ""
 
     for bar in members:
-        error = "" if bar.ifc_profile else contour_error(bar.outline)
+        if bar.ifc_profile or isinstance(bar.outline, SectionDrawing):
+            supported.append(bar)
+            continue
+        error = bar.profile_error or contour_error(bar.outline)
         if error:
             excluded[bar.number] = f"{bar.section} — {error}"
         else:
@@ -223,6 +227,13 @@ def export_ifc(members, title, model_key, schema="IFC4"):
             kind, dimensions = params
             position = make("IfcAxis2Placement2D", point((0, 0)))
             return make(kind, "AREA", name, position, *dimensions)
+        if isinstance(code, SectionDrawing) and len(code.loops) > 1:
+            # Each angle is a solid in its own right. Neither is a void.
+            components = [
+                make("IfcArbitraryClosedProfileDef", "AREA", name, profile_curve(name, loop))
+                for loop in code.loops
+            ]
+            return make("IfcCompositeProfileDef", "AREA", name, components)
         outer, *holes = (profile_curve(name, parts) for parts in outline_loops(code))
         if holes:
             return make("IfcArbitraryProfileDefWithVoids", "AREA", name, outer, holes)
