@@ -15,6 +15,10 @@ from scene import extract, html_view, read_ifc
 from wireframe import from_ifc, from_robot, write_dxf
 
 
+def quantity(n, noun):
+    return f"{n} {noun}" + ("" if n == 1 else "s")
+
+
 def plugin_zip():
     # Build from the add-in folder only. Never bundle uploaded projects, tests
     # or Autodesk reference binaries.
@@ -87,9 +91,10 @@ def revit_downloads(members, title, model_key):
             "Alma (mm)": float(p["tw"]), "Mesa (mm)": float(p["tf"]),
         })
     for (name, message), count in warnings.items():
-        st.warning(f"{name} · {count} barras · {message}")
+        st.warning(f"{name} · {quantity(count, 'barra')} · {message}")
     st.caption(
-        f"{len(members)} barras em {len(rows)} grupos. O plugin compara as dimensões "
+        f"{quantity(len(members), 'barra')} em {quantity(len(rows), 'grupo')}. "
+        "O plugin compara as dimensões "
         "com as famílias disponíveis e pede revisão quando há dúvidas."
     )
     st.dataframe(rows, hide_index=True, width="stretch")
@@ -150,8 +155,8 @@ if ext == ".rtd":
         partial_ifc = bool(omitted or no_solid)
         if no_solid:
             st.warning(
-                f"Sem sólido IFC para {len(no_solid)} de {len(members)} barras lidas. "
-                "Os eixos dessas barras continuam disponíveis no DXF."
+                f"Barras sem sólido IFC · {len(no_solid)} de {len(members)}. "
+                "Os eixos continuam disponíveis no DXF."
             )
             with st.expander("Barras sem sólido IFC"):
                 st.text("\n".join(f"{num} · {reason}" for num, reason in no_solid.items()))
@@ -221,7 +226,8 @@ if st.session_state.get("wireframe_export_key") != key:
                         )
                         count = sum(len(a.segments) for a in frame.axes)
                         dxf_notes.append(
-                            f"DXF {kind} · {len(frame.axes)} barras · {count} linhas 3D · metros"
+                            f"DXF {kind} · {quantity(len(frame.axes), 'barra')} · "
+                            f"{quantity(count, 'linha')} 3D · metros"
                         )
                     if frame.inferred:
                         notes.append(
@@ -262,7 +268,9 @@ html, downloads, notes, dxf_files, dxf_notes, excluded = st.session_state.result
 for msg in notes:
     st.warning(msg)
 if partial_ifc and downloads:
-    st.warning(f"IFC parcial com {len(ifc_members)} barras. Confira as omissões acima.")
+    st.warning(
+        f"IFC parcial com {quantity(len(ifc_members), 'barra')}. Confira as omissões acima."
+    )
 with st.container(horizontal=True):
     for schema, data_out in downloads.items():
         suffix = "_parcial" if partial_ifc else ""
